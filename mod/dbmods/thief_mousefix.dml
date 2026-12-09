@@ -1,0 +1,7 @@
+DML1
+// SPDX-License-Identifier: MPL-2.0
+
+// Loads the thief_mousefix script module (thief_mousefix-windows-x86_64.dll in the game folder)
+// when a mission loads, in case the mod's dxgi.dll did not start it with the game. It has no
+// script classes.
+#script "thief_mousefix"

@@ -1,0 +1,220 @@
+# Thief Remastered QoL (thief_mousefix 3.5)
+
+Exact 1:1 mouse turning, an Overwatch-style Field of View and a set of quality-of-life options for
+**Thief: The Dark Project Remastered** (Steam, app 4200960), on Windows and on Linux with Proton.
+
+Authors: Gemini, Claude, Malya_03. License: [MPL-2.0](LICENSE).
+
+This repository holds only the mod's own source code and assets. It contains no files from the game.
+
+## Features
+
+- **1:1 raw mouse input.** The stock game loses mouse motion in three places:
+  - SDL3 drops a raw packet when its input buffer has room for exactly one.
+  - The look binding clamps each frame's offset to half the window.
+  - Each frame's turn is truncated to whole angle units.
+
+  With the mod, turning is exactly **Mouse Sensitivity × 0.022 degrees per count**, the Quake and
+  Source scale, at any speed and frame rate.
+- **Overwatch-style FOV.** Field of View is the horizontal FOV across a 16:9 screen, so 103 shows
+  103 degrees. The stock game counts a 4:3 view, so its 103 shows 118 degrees on 16:9.
+- **Typed values.** The Field of View and Mouse Sensitivity rows get text fields for exact values,
+  applied at once.
+- **Bow aim.**
+  - Bow Aim Sensitivity sets the turning speed with the bow fully drawn: 1 matches the bow down,
+    0.25 is stock.
+  - Bow Aim Toggle: a click draws the bow, the next click shoots.
+  - Bow Zoom Delay and Bow Zoom Maximum set the automatic zoom.
+  - A **Bow Zoom (thief_mousefix)** key zooms while held. Its console command is `+mousefix_zoom`.
+- **Arrow cancel.** Block Cancels Bow lowers a drawn bow and keeps the arrow. It works in hold mode
+  and in toggle mode.
+- **Sword turn slowdown fix.** Turn Slowdown can be turned off, so the view keeps full speed while
+  you swing or block with the sword or the blackjack.
+- **Toggles** for Block, Lean (another lean key switches straight to that lean) and Creep.
+- **Auto Bunny Hop.** Hold jump to hop the moment you land. Mantle While Hopping controls whether
+  hops grab ledges.
+- **Custom crosshair with a live preview.**
+  - Styles: Dot, Cross, Cross + Dot, Circle, Circle + Dot, T-Shape, T-Shape + Dot, Brackets.
+  - Settings: Length, Center Gap, Thickness, Dot Size, Outline, Opacity, 8 colors.
+  - On what can be used it can change color and expand.
+  - The preview on the Crosshair page updates as you change a value.
+- **HUD readouts.**
+  - Speed (horizontal or 3D).
+  - Toggle indicators: CREEP, LEAN L/R/F, BLOCK, BOW AIM.
+  - Loot tracker: `Loot: found / all`. The total survives save and load.
+- **dxgi chaining.** A ReShade or Luma `dxgi.dll` still works: the mod's loader passes every call on
+  to it.
+- **Update safety.** The mod finds the code it patches by AOB signatures, each of which must match
+  exactly once. If the game changes, the mod patches nothing and says why in its log.
+
+Everything is set in **Options > Controls > Mod Settings**. The crosshair is on its own
+**Crosshair** page, opened from there. **Reset Mod Settings to Defaults** sets every value on both
+pages back to its default. It keeps Mouse Sensitivity, Bow Aim Sensitivity and Field of View.
+
+## Sensitivity conversion
+
+The game's Mouse Sensitivity uses the Quake/Source scale: 0.022 degrees per count.
+
+| Your game | Thief Mouse Sensitivity |
+|---|---|
+| CS2, Quake, Apex Legends | same value (1:1) |
+| Overwatch 2, Call of Duty | your sens × 0.3 |
+| Valorant | your sens × 3.1818 |
+
+Example: Overwatch 2.21 becomes 0.663. Keep Mouse Sensitivity Vertical Scale at 1 so that vertical
+and horizontal turning match.
+
+## Install
+
+### Windows
+
+1. In Steam, right-click the game, then **Manage > Browse local files**. This opens the folder with
+   `Thief1Remastered.exe`.
+2. Extract the release zip into that folder:
+   - `dxgi.dll` and `thief_mousefix-windows-x86_64.dll` go next to `Thief1Remastered.exe`.
+   - `thief_mousefix.kpf` goes into `mods`.
+3. If the folder already has a `dxgi.dll` from ReShade or Luma, rename it to `dxgi_reshade.dll`
+   first. The mod then chains to it (see [dxgi chaining](#dxgi-chaining-thief_mousefixini)).
+4. Start the game. In **Extras > Mods**, tick **thief_mousefix**, then **Apply**.
+5. Check `thief_mousefix.log` in the game folder: it should say `thief_mousefix 3.5: active`.
+
+### Linux (Proton)
+
+Same steps. No launch options are needed: Proton's default DXVK loads the game folder's
+`dxgi.dll` first.
+
+With `PROTON_USE_WINED3D=1`, or with another mod's `dxgi.dll` in its place, the mod starts at the
+first mission load instead. In that case the main menu shows the stock options until then. Set
+values from the pause menu (Esc > Options).
+
+### Uninstall
+
+1. Untick thief_mousefix in **Extras > Mods** and **Apply**.
+2. Delete these files:
+   - `dxgi.dll` (only if it is this mod's)
+   - `thief_mousefix-windows-x86_64.dll`
+   - `thief_mousefix.log`
+   - `thief_mousefix.cfg`
+   - `thief_mousefix.ini` (if you made one)
+   - `mods/thief_mousefix.kpf`
+3. If you renamed another mod's `dxgi_reshade.dll`, rename it back to `dxgi.dll`.
+
+## Configuration files
+
+### `thief_mousefix.cfg`
+
+This file is written by the menu, in the game folder: one `key value` pair per line. It holds the
+Bow Aim Sensitivity and every Mod Settings and Crosshair value.
+
+Changes are saved half a second after the last one, or when the game quits. A missing or unknown
+key falls back to its default.
+
+### dxgi chaining: `thief_mousefix.ini`
+
+By default the mod's `dxgi.dll` chains to `dxgi_reshade.dll` in the game folder when that file
+exists, and to the system `dxgi.dll` otherwise. To use another name or folder, create
+`thief_mousefix.ini` next to `Thief1Remastered.exe`:
+
+```ini
+[dxgi]
+chain=other_dxgi.dll
+```
+
+- The value is a file name in the game folder or a full path.
+- `chain=` with nothing after it turns chaining off.
+- `thief_mousefix.log` says `dxgi.dll: chained to ...` or why not.
+- If the chained file cannot load, the system `dxgi.dll` is used.
+
+## Building
+
+Requirements:
+
+- `x86_64-w64-mingw32-gcc` (MinGW-w64)
+- `zip`
+- `sh`
+
+Then run:
+
+```bash
+./build.sh
+```
+
+This builds:
+
+- `thief_mousefix-windows-x86_64.dll`: the mod.
+- `dxgi.dll`: the loader. It has no C runtime.
+- `thief_mousefix.kpf`: the mod package with the HUD script and crosshair bitmaps.
+- The release archives `thief_mousefix.zip` and `thief_mousefix-src.zip`.
+
+### Tests
+
+`test/mftest.c` checks the mod against a fake game image. It covers the menu edits, both settings
+pages, the settings file with defaults and reset, the turn scale, bow zoom, the command hooks and
+the bunny hop.
+
+It needs two stock menu pages from the game's `base.kpf`. They are not in this repository. Run the
+tests in an empty folder:
+
+```bash
+unzip -j "<game folder>/base.kpf" menu/options_controls.rml menu/options_kbmbinds.rml
+```
+
+```bash
+x86_64-w64-mingw32-gcc -Wall -I<repo> -o mftest.exe <repo>/test/mftest.c
+```
+
+```bash
+wine mftest.exe options_controls.rml out.rml options_kbmbinds.rml
+```
+
+```bash
+lua <repo>/test/page_keys.lua
+```
+
+`page_keys.lua` checks the menu Lua: the key wrapper and the crosshair preview. It runs on Lua 5.1
+to 5.4 and LuaJIT.
+
+A fifth `mftest.exe` argument, the path to your `Thief1Remastered.exe`, also checks every
+signature against the real game:
+
+```bash
+wine mftest.exe options_controls.rml out.rml options_kbmbinds.rml "Z:/path/to/Thief1Remastered.exe"
+```
+
+### Signatures
+
+`signatures.inc` holds the byte patterns, with displacements masked, that the mod looks for. It is
+generated by `tools/make_signatures.py` from your own copy of the game:
+
+```bash
+tools/make_signatures.py Thief1Remastered.exe > signatures.inc
+```
+
+After a game update, update the addresses in the script's `SPEC` table and generate the file again.
+
+## Known notes
+
+- The crosshair needs **Remastered Graphics** (Options > Game, main menu only). With Classic
+  graphics the speed, toggle and loot readouts still show.
+- The FOV is checked on 16:9 only. Other aspect ratios keep the 16:9 view's height.
+- Made for Steam build 27108750 (December 2026).
+- Tested on Linux with Proton. **Not yet verified on Windows 11, or with ReShade or Luma chained.**
+
+## Reporting problems
+
+Send these files from right after the session where something went wrong, with a few words on what
+you did:
+
+- `thief_mousefix.log` from the game folder.
+- `kexengine.log` and `darkscript.log`.
+  - Windows: `%USERPROFILE%\Saved Games\Nightdive Studios\Thief Remastered`.
+  - Proton: `steamapps/compatdata/4200960/pfx/drive_c/users/steamuser/Saved Games/Nightdive Studios/Thief Remastered`.
+- `crashlog.tar` from the game folder, if the game crashed.
+
+`thief_mousefix.log` contains no user names: paths in your user folder show as `%USERPROFILE%`.
+
+## License
+
+The source code and assets in this repository are licensed under the
+[Mozilla Public License 2.0](LICENSE). *Thief: The Dark Project Remastered* and its files belong to
+their owners and are not part of this project.

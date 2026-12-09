@@ -1,0 +1,19 @@
+# Build outputs
+*.dll
+*.exe
+*.o
+*.obj
+*.kpf
+*.zip
+release/
+
+# Logs and test leftovers
+*.log
+*.cfg
+*.ini
+*.rml
+test/out*
+
+# Old releases and local backups
+legacy/
+*.bak

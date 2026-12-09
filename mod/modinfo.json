@@ -1,0 +1,6 @@
+{
+	"title": "Mousefix: exact 1:1 mouse and FOV",
+	"description": "Raw mouse turning with nothing lost: no dropped mouse packets, no per-frame clamp, no per-frame rounding. Degrees per count = Mouse Sensitivity x 0.022, the same as Quake and Source games (Overwatch sens x 0.3). Field of View counted as the horizontal FOV across a 16:9 screen, like Overwatch (103 = 103 degrees). Options menu: type exact Field of View and Mouse Sensitivity values, applied at once. Bow Aim Sensitivity: set how fast the view turns with the bow drawn (1 = as with the bow down, 0.25 = stock). Mod Settings (Options > Controls): Bow Aim Toggle, Block cancels a drawn bow, bow zoom delay and maximum and a Bow Zoom key, no turn slowdown with the sword, Block, Lean and Creep toggles, Auto Bunny Hop, and a custom crosshair and speed readout (Remastered Graphics). Windows and Linux (Proton). Needs dxgi.dll and thief_mousefix-windows-x86_64.dll in the game folder (next to Thief1Remastered.exe).",
+	"author": "Gemini, Claude, Malya_03",
+	"version": "3.5"
+}
