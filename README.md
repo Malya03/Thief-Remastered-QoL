@@ -197,7 +197,7 @@ After a game update, update the addresses in the script's `SPEC` table and gener
 - The crosshair needs **Remastered Graphics** (Options > Game, main menu only). With Classic
   graphics the speed, toggle and loot readouts still show.
 - The FOV is checked on 16:9 only. Other aspect ratios keep the 16:9 view's height.
-- Made for Steam build 27108750 (December 2026).
+- Made for Steam build 27330325 (December 2026).
 - Tested on Linux with Proton. **Not yet verified on Windows 11, or with ReShade or Luma chained.**
 
 ## Reporting problems

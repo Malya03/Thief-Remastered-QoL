@@ -139,7 +139,7 @@ int main(int argc, char **argv)
         scan_text(text, sizeof text, at, count);
         assert(count[SIG_TURN] == 2);
     }
-    if (argc == 5) { /* the real exe: every value as in build 27108750 */
+    if (argc == 5) { /* the real exe: every value as in build 27330325 */
         HMODULE m = LoadLibraryExA(argv[4], NULL, DONT_RESOLVE_DLL_REFERENCES); /* mapped, not run */
         BYTE *base = (BYTE *)m;
         int n;
@@ -149,7 +149,7 @@ int main(int argc, char **argv)
         for (int i = 0; i < SIG_COUNT; i++)
             assert(sig_rva[i] == signatures[i].known);
         void **v = find_pointers(base, 7, sig_at[SIG_BOW_EQUIPPED], 10, sig_at[SIG_BOW_ABORT], &n);
-        assert(v && (BYTE *)v - base == 0xcbf208);
+        assert(v && (BYTE *)v - base == 0xcc1408);
         assert(bow_pull_ok(base) && base + sig_rva[SIG_SETUP_INPUT_CALL] == sig_at[SIG_MAIN_CMDS]);
         assert(*(const double *)(base + sig_rva[SIG_FOV]) == 1.0);
         assert(((BYTE **)(base + sig_rva[SIG_BINDER_VTBL]))[22] == sig_at[SIG_BINDER_ADD]);
@@ -159,11 +159,11 @@ int main(int argc, char **argv)
             CmdFn *slot = command_slot(base + sig_rva[option_cmds[i].table], option_cmds[i].name);
             assert(slot && (BYTE *)*slot == sig_at[option_cmds[i].handler]);
         }
-        puts("signatures: all match build 27108750");
+        puts("signatures: all match build 27330325");
     }
     for (int i = 0; i < SIG_COUNT; i++)
         sig_rva[i] = signatures[i].known;
-    bow_vtbl_rva = 0xcbf208;
+    bow_vtbl_rva = 0xcc1408;
     exe = VirtualAlloc(NULL, 0xf800000, MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE); /* the game's data, zeroed */
     assert(exe);
     head_speed = &speed;

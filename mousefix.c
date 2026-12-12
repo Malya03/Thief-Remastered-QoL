@@ -97,7 +97,7 @@
 typedef struct {
     const char *name;
     int at, disp, len; /* -1: the signature is the place; else the instruction at +at, rel32 at +disp */
-    DWORD known;       /* the RVA in Steam build 27108750, for the log */
+    DWORD known;       /* the RVA in Steam build 27330325, for the log */
     const char *sig;   /* hex bytes, ?? for any */
 } Signature;
 #include "signatures.inc"
@@ -1764,10 +1764,10 @@ static int resolve(BYTE *base, int from, int to)
             log_line("signature %s: %d matches, expected 1\n", g->name, count[i]);
         }
         if (ok && sig_rva[i] != g->known)
-            log_line("signature %s: RVA 0x%lx (build 27108750: 0x%lx)\n", g->name, sig_rva[i], g->known), moved++;
+            log_line("signature %s: RVA 0x%lx (build 27330325: 0x%lx)\n", g->name, sig_rva[i], g->known), moved++;
         bad += !ok;
     }
-    log_line("signatures %d-%d: %d found once, %d moved since build 27108750\n", from, to - 1, to - from - bad,
+    log_line("signatures %d-%d: %d found once, %d moved since build 27330325\n", from, to - 1, to - from - bad,
              moved);
     return bad;
 }

@@ -4,7 +4,7 @@
 
 Usage: tools/make_signatures.py Thief1Remastered.exe > signatures.inc
 
-Each entry below names an address in the exe this was made for (Steam build 27108750): where a
+Each entry below names an address in the exe this was made for (Steam build 27330325): where a
 signature starts and, for data, the instruction whose RIP-relative operand (or call target) gives the
 address. A signature is that code with every rel32 displacement wildcarded, grown an instruction at a
 time until it matches once in .text. The C side requires exactly one match per signature, decodes the
@@ -20,48 +20,48 @@ BASE = 0x140000000
 # name, start RVA, RVA of the instruction to decode (None: the start is the value), bytes it must cover
 SPEC = [
     # core: mouse, FOV, menu
-    ("POLL", 0x184546, 0x184546, 6),            # call [SDL_GetRelativeMouseState]: site, IAT slot
-    ("AXIS_X", 0x95CB9D, None, 17),
-    ("AXIS_Y", 0x95CCA1, None, 18),
-    ("TURN_DIVISOR", 0x195D40, 0x195D4C, 18),   # mov eax, 0x6000 ... idiv [head_speed]
-    ("TURN", 0x195D66, None, 28),
-    ("FOV", 0x57002F, 0x57002F, 8),             # movsd xmm2, [1.0]
-    ("ZOOM", 0x570051, 0x570051, 8),            # movss [zoom], xmm0
-    ("RML_VTBL", 0x5AE3FC, 0x5AE3FC, 7),        # lea rax, [kexShock2RmlFileInterface vtable]
-    ("RML_OPEN", 0x1EE1A0, None, 16),
-    ("RML_CLOSE", 0x333B0, None, 16),
+    ("POLL", 0x184876, 0x184876, 6),            # call [SDL_GetRelativeMouseState]: site, IAT slot
+    ("AXIS_X", 0x95DFFD, None, 17),
+    ("AXIS_Y", 0x95E101, None, 18),
+    ("TURN_DIVISOR", 0x196070, 0x19607C, 18),   # mov eax, 0x6000 ... idiv [head_speed]
+    ("TURN", 0x196096, None, 28),
+    ("FOV", 0x57144F, 0x57144F, 8),             # movsd xmm2, [1.0]
+    ("ZOOM", 0x571471, 0x571471, 8),            # movss [zoom], xmm0
+    ("RML_VTBL", 0x5AF82C, 0x5AF82C, 7),        # lea rax, [kexShock2RmlFileInterface vtable]
+    ("RML_OPEN", 0x1EE4D0, None, 16),
+    ("RML_CLOSE", 0x33530, None, 16),
     # gameplay options
-    ("SETUP_INPUT_CALL", 0x49B639, 0x49B639, 5),
-    ("MAIN_CMDS", 0x4981D0, 0x4981FB, 0x32),    # setup_input: lea rdx, [main command table]
-    ("WEAPON_CMDS", 0x447637, 0x447637, 7),
-    ("BOW_ZOOM_FN", 0x4541D0, None, 16),
-    ("CMD_BLOCK", 0x446A10, None, 16),
-    ("CMD_USE", 0x446A80, None, 16),
-    ("CMD_JUMP", 0x497870, None, 16),
-    ("CMD_LEANLEFT", 0x497440, None, 16),
-    ("CMD_LEANRIGHT", 0x4975C0, None, 16),
-    ("CMD_LEANFORWARD", 0x497740, None, 16),
-    ("CMD_CREEPON", 0x497C40, None, 16),
-    ("SWORD_SPEED_A", 0x456F85, None, 10),      # head_speed = 0x3000 at a block start
-    ("SWORD_SPEED_B", 0x45757C, None, 10),      # and at its end
-    ("BOW_EQUIPPED", 0x44F0A0, None, 16),
-    ("BOW_ABORT", 0x44F0F0, None, 16),
-    ("BOW_SERVICE", 0x2E07A8, 0x2E07A8, 7),
-    ("BINDER", 0x15FC26, 0x15FC26, 7),
-    ("BINDER_VTBL", 0x49ABFE, 0x49ABFE, 7),
-    ("BINDER_ADD", 0x9A2D20, None, 16),
-    ("CONFIG_SET", 0x9488E0, None, 16),
-    ("ON_GROUND", 0x5170A0, None, 16),
+    ("SETUP_INPUT_CALL", 0x49CA69, 0x49CA69, 5),
+    ("MAIN_CMDS", 0x499600, 0x49962B, 0x32),    # setup_input: lea rdx, [main command table]
+    ("WEAPON_CMDS", 0x4488F7, 0x4488F7, 7),
+    ("BOW_ZOOM_FN", 0x455490, None, 16),
+    ("CMD_BLOCK", 0x447CD0, None, 16),
+    ("CMD_USE", 0x447D40, None, 16),
+    ("CMD_JUMP", 0x498CA0, None, 16),
+    ("CMD_LEANLEFT", 0x498870, None, 16),
+    ("CMD_LEANRIGHT", 0x4989F0, None, 16),
+    ("CMD_LEANFORWARD", 0x498B70, None, 16),
+    ("CMD_CREEPON", 0x499070, None, 16),
+    ("SWORD_SPEED_A", 0x458245, None, 10),      # head_speed = 0x3000 at a block start
+    ("SWORD_SPEED_B", 0x45883C, None, 10),      # and at its end
+    ("BOW_EQUIPPED", 0x450360, None, 16),
+    ("BOW_ABORT", 0x4503B0, None, 16),
+    ("BOW_SERVICE", 0x2E1A68, 0x2E1A68, 7),
+    ("BINDER", 0x15FF56, 0x15FF56, 7),
+    ("BINDER_VTBL", 0x49C02E, 0x49C02E, 7),
+    ("BINDER_ADD", 0x9A4180, None, 16),
+    ("CONFIG_SET", 0x949D40, None, 16),
+    ("ON_GROUND", 0x5184C0, None, 16),
 ]
 # data the gameplay options read: a referencing instruction is picked, inside the bow zoom update if
 # it has one
 DATA = [
-    ("PLAYER", 0xF71EB78), ("PLAYER_MODE", 0xF71EB80), ("BOW_ATTACK", 0xF649F8), ("SWORD_OUT", 0xF64C8C),
-    ("BLOCK_QUEUED", 0xF64C98), ("BLOCKING", 0xF64CA8), ("BOW_ZOOM_ON", 0xF649C4), ("BOW_ZOOM", 0xF649C0),
-    ("ARM_TIME", 0xF71EBA8), ("CAMERA", 0xF71EB70), ("NOW_MS", 0x19DAF50), ("ZOOM_OUT_START", 0xF7224C4),
-    ("ZOOM_OUT_FROM", 0xF7224C8),
+    ("PLAYER", 0xF721CF8), ("PLAYER_MODE", 0xF721D00), ("BOW_ATTACK", 0xF679E0), ("SWORD_OUT", 0xF67C7C),
+    ("BLOCK_QUEUED", 0xF67C88), ("BLOCKING", 0xF67C98), ("BOW_ZOOM_ON", 0xF679B0), ("BOW_ZOOM", 0xF679AC),
+    ("ARM_TIME", 0xF721D1C), ("CAMERA", 0xF721CF0), ("NOW_MS", 0x19DE0C0), ("ZOOM_OUT_START", 0xF725630),
+    ("ZOOM_OUT_FROM", 0xF725634),
 ]
-PREFER = (0x4541D0, 0x4542EC)
+PREFER = (0x455490, 0x4555AC)
 MAX_LEN = 400  # the lean commands differ only far in
 
 
