@@ -145,7 +145,9 @@ __declspec(dllexport) void MousefixDxgi(void)
 }
 
 /* Each stub puts its index in eax. dispatch jumps to the real export; dispatch_slow resolves first,
-   saving the argument registers around the call. A missing export returns E_FAIL. */
+   saving the argument registers around the call. A missing export returns E_FAIL. The first call
+   loads the chained dxgi (LoadLibrary): one made from another DLL's DllMain would do that under the
+   loader lock. No caller is known to; the game creates its factory from its main thread. */
 __asm__(".text\n" EXPORTS(STUB_EXPORT)
         "dispatch:\n"
         "    leaq dxgi_real(%rip), %r10\n"

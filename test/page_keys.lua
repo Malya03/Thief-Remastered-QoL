@@ -42,9 +42,14 @@ assert((loadstring or load)(script))() -- no options table (a changed template):
 
 -- Crosshair page: the preview, from the page's values and from changes.
 f = assert(io.open('crosshair_page.rml', 'rb'))
-local scripts = {}
-for sc in f:read('*a'):gmatch('<script>\n(.-)</script>') do scripts[#scripts + 1] = sc end
+local page = f:read('*a')
 f:close()
+local scripts = {}
+for sc in page:gmatch('<script>\n(.-)</script>') do scripts[#scripts + 1] = sc end
+assert(page:find('id="mf_crosshair_bow_draw"', 1, true), 'Bow Draw Indicator row')
+for h in page:gmatch('<options_header>(.-)</options_header>') do -- 51: the longest seen on one line, live
+    assert(#h <= 51, 'header wraps over its rule: ' .. h)
+end
 assert(#scripts == 2 and scripts[1] == script)
 page_load('menu/options_crosshair.rml')
 key('back')

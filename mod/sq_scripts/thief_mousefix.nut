@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MPL-2.0
-// thief_mousefix HUD: a custom crosshair, a speed readout, toggle indicators and a loot count, set in
-// Options > Controls > Mod Settings.
+// thief_mousefix HUD: a custom crosshair with a bow draw bar, a speed readout, toggle indicators, a loot
+// count and a ghost / alert readout, set in Options > Controls > Mod Settings.
 // The mod's DLL hands the settings over as Dark config ints (mousefix_*); without them nothing is drawn.
 // The crosshair replaces thiefee's (Remastered Graphics) and follows the game's Reticle option; on what
 // can be used (DarkUI.GetHighlightObj) it takes the highlight color and may grow, as set. The text
@@ -8,6 +8,8 @@
 //
 // Sizes are HUD units: the canvas is 480 units high (2.25 px at 1080p, 3 px at 1440p). DrawLine takes
 // whole units and draws 1 px lines; thick bars and dots are TOverlay items of their own (see DrawTOverlay).
+// The text readouts are drawn straight at HUD Scale 100%; at another scale each block of them is drawn
+// into a TOverlay item, which is shown at that size (UpdateTOverlaySize), so that needs thiefee too.
 
 class MousefixHud extends IDarkOverlayHandler
 {
@@ -27,9 +29,19 @@ class MousefixHud extends IDarkOverlayHandler
 		[255, 0, 255], [255, 140, 0]]; // as color_rgb in mousefix.c and intrface/mousefix_c<i>.png
 	speed = 0; // 0 off, 1 horizontal, 2 3D
 	toggles = 0; // Toggle Indicators
-	loot = 0; // Loot Tracker
+	loot = 0; // Loot Tracker: 0 off, 1 found / total, 2 found, 3 remaining
 	lootAll = -1; // loot in the mission, once counted
 	lootGot = 0; // loot found, counted every 15 frames
+	lootGoal = -1; // the loot a visible loot goal asks for (0: none), read every 300 frames
+	ghost = 0; // Ghost / Alert
+	ais = null; // the mission's hostile AIs, found every 600 frames
+	alertLevel = 0; // the highest awareness of the player a living hostile AI has now, 0 to 3
+	alertPeak = -1; // the highest any AI reached this mission (kept in a quest var)
+	bowDraw = 0; // Bow Draw Indicator
+	hudPos = 0; // 0 default (speed and toggles under the crosshair, the rest top right), 1 to 4 corners
+	hudScale = 100; // % of the text readouts
+	blocks = null; // the text blocks this frame, for DrawTOverlay when scaled
+	hudItems = null; // TOverlay items of the scaled blocks: [handle, w, h] per block
 	custom = false; // a custom crosshair is on screen
 	stockHidden = false;
 	items = null; // the crosshair's TOverlay items, [handle, x, y, kind] (0 lines, 1 bar, 2 outline bar)
@@ -80,6 +92,10 @@ class MousefixHud extends IDarkOverlayHandler
 		speed = Config("mousefix_speed", 0);
 		toggles = Config("mousefix_toggles", 0);
 		loot = Config("mousefix_loot", 0);
+		ghost = Config("mousefix_ghost", 0);
+		bowDraw = Config("mousefix_bow_draw", 0);
+		hudPos = Config("mousefix_hud_pos", 0);
+		hudScale = Config("mousefix_hud_scale", 100);
 		custom = style > 0 && ("ND" in getroottable()) && Config("reticule_enabled", 0) == 1;
 	}
 
@@ -192,32 +208,25 @@ class MousefixHud extends IDarkOverlayHandler
 		return sh;
 	}
 
-	function Speed(cx, cy)
+	// A text line of a readout: [text, r, g, b], or null for none (DrawHUD adds its width).
+	function Speed()
 	{
 		local player = Object.Named("Player"), v = vector();
 		if (!player)
-			return;
+			return null;
 		Physics.GetVelocity(player, v);
 		local text = format("%.1f", speed == 2 ? sqrt(v.x * v.x + v.y * v.y + v.z * v.z) : sqrt(v.x * v.x + v.y * v.y));
-		local w = int_ref(), h = int_ref();
-		DarkOverlay.GetStringSize(text, w, h);
-		DarkOverlay.SetTextColor(255, 255, 255);
-		DarkOverlay.DrawString(text, cx - w.tointeger() / 2, cy + 40);
+		return [text, 255, 255, 255];
 	}
 
-	// What the toggles of the mod's DLL hold now (mousefix_toggle_state, set as it changes), under the speed.
-	function Toggles(cx, cy)
+	// What the toggles of the mod's DLL hold now (mousefix_toggle_state, set as it changes).
+	function Toggles()
 	{
 		local s = Config("mousefix_toggle_state", 0), text = "";
 		foreach (i, name in ["CREEP", "LEAN L", "LEAN R", "LEAN F", "BLOCK", "BOW AIM"])
 			if (s & (1 << i))
 				text += (text == "" ? "" : "   ") + name;
-		if (text == "")
-			return;
-		local w = int_ref(), h = int_ref();
-		DarkOverlay.GetStringSize(text, w, h);
-		DarkOverlay.SetTextColor(255, 220, 120);
-		DarkOverlay.DrawString(text, cx - w.tointeger() / 2, cy + 52);
+		return text == "" ? null : [text, 255, 220, 120];
 	}
 
 	// Loot found (quest variable total_loot, the value the game counts) of all in the mission: the found plus
@@ -242,9 +251,43 @@ class MousefixHud extends IDarkOverlayHandler
 		return got;
 	}
 
+	// The loot a visible loot goal asks for, 0 if none. Goals are quest vars goal_<field>_<n>, n 0 to 31; the
+	// game's VictoryCheck (convict script module) takes goal_type 3 as loot and checks goal_loot (all loot)
+	// and goal_gold, goal_gems, goal_goods each against what was found. Goals for other difficulties are
+	// invisible.
+	function Goal()
+	{
+		local goal = 0;
+		for (local i = 0; i < 32; i++) {
+			local n = "_" + i;
+			if (!Quest.Exists("goal_type" + n) || Quest.Get("goal_type" + n) != 3)
+				continue;
+			if (Quest.Exists("goal_visible" + n) && !Quest.Get("goal_visible" + n))
+				continue;
+			local t = Quest.Exists("goal_loot" + n) ? Quest.Get("goal_loot" + n) : 0;
+			if (t <= 0)
+				foreach (f in ["goal_gold", "goal_gems", "goal_goods"])
+					if (Quest.Exists(f + n))
+						t += Quest.Get(f + n);
+			if (t > goal)
+				goal = t;
+		}
+		return goal;
+	}
+
+	function CountLoot()
+	{
+		local all = 0;
+		foreach (obj in Object.GetDescendants("Object"))
+			if (obj > 0 && Property.Possessed(obj, "Loot"))
+				all += Value(obj);
+		return all;
+	}
+
 	// The mission's loot, carried or not, counted the first time and kept in a mission quest var, which
-	// the game saves with the game: a loaded save shows the same total.
-	function Loot(right)
+	// the game saves with the game: a loaded save shows the same total. Found past it (loot made later),
+	// it is counted again, and never less than found.
+	function Loot()
 	{
 		if (lootAll < 0 || frame % 15 == 1) {
 			lootGot = Carried();
@@ -256,35 +299,241 @@ class MousefixHud extends IDarkOverlayHandler
 			if (Quest.Exists("mousefix_loot_all"))
 				lootAll = Quest.Get("mousefix_loot_all");
 			else {
-				lootAll = 0;
-				foreach (obj in Object.GetDescendants("Object"))
-					if (obj > 0 && Property.Possessed(obj, "Loot"))
-						lootAll += Value(obj);
+				lootAll = CountLoot();
 				Quest.Set("mousefix_loot_all", lootAll);
 			}
 			print("thief_mousefix HUD: loot " + lootGot + " found of " + lootAll);
 		}
-		local got = lootGot;
-		local text = format("Loot: %d / %d", got, lootAll), w = int_ref(), h = int_ref();
+		if (lootGot > lootAll) {
+			local all = CountLoot();
+			lootAll = all > lootGot ? all : lootGot;
+			Quest.Set("mousefix_loot_all", lootAll);
+			print("thief_mousefix HUD: loot recounted, " + lootGot + " found of " + lootAll);
+		}
+		if (lootGoal < 0 || frame % 300 == 2)
+			lootGoal = Goal();
+		local got = lootGot, goal = lootGoal, text;
+		if (loot == 3)
+			text = format("Loot left: %d", lootAll > got ? lootAll - got : 0);
+		else if (loot == 2)
+			text = format("Loot: %d", got);
+		else
+			text = format("Loot: %d / %d", got, lootAll);
+		if (goal > 0)
+			text += got >= goal ? "   Goal met" : loot == 3 ? format("   Goal: %d to go", goal - got) : format("   Goal: %d", goal);
+		if (lootAll > 0 && got >= lootAll)
+			return [text, 255, 200, 0]; // all of it
+		if (goal > 0 && got >= goal)
+			return [text, 60, 255, 60];
+		return [text, 255, 255, 255];
+	}
+
+	// Ghost / Alert: how alert living hostile AIs are about the player now (read 4 times a second), and how
+	// far the mission has gone: GHOST while none got past Low, ALERTED once one reached Moderate, SPOTTED
+	// once one reached High (the highest read, kept in a mission quest var: a loaded save keeps it). An AI
+	// counts with the lower of its AI_Alertness Level and its AIAwareness link to the player: alertness
+	// alone also rises for AI-vs-AI fights, and a link alone can hold an old level (seen on File 1: a
+	// merchant at 3, alertness 0, no contact for minutes). Not AI_Alertness Peak: on File 1 an AI that
+	// never saw the player starts with Peak 2. Hostile: AI_Team Bad 1 to 5, so rats and other neutral or
+	// friendly AIs do not count. Tracked whether or not the readout is on, so turning it on mid-mission
+	// shows what already happened.
+	function TrackAlert()
+	{
+		if (ais == null || frame % 600 == 3) {
+			ais = [];
+			foreach (obj in Object.GetDescendants("Creature"))
+				if (obj > 0 && Property.Possessed(obj, "AI") && Property.Get(obj, "AI_Team") >= 2)
+					ais.append(obj);
+		}
+		if (alertPeak < 0)
+			alertPeak = Quest.Exists("mousefix_ghost_peak") ? Quest.Get("mousefix_ghost_peak") : 0;
+		if (frame % 15 != 4)
+			return;
+		local player = Object.Named("Player"), level = 0;
+		if (!player)
+			return;
+		foreach (ai in ais) {
+			if (!Object.Exists(ai))
+				continue;
+			if (Property.Possessed(ai, "AI_Mode") && Property.Get(ai, "AI_Mode") == 5)
+				continue; // dead
+			local alert = Property.Get(ai, "AI_Alertness", "Level");
+			foreach (l in Link.GetAll("AIAwareness", ai, player)) {
+				local v = LinkTools.LinkGetData(l, "Level");
+				if (v > alert)
+					v = alert;
+				if (v > level)
+					level = v;
+			}
+		}
+		alertLevel = level;
+		if (level > alertPeak) {
+			alertPeak = level;
+			Quest.Set("mousefix_ghost_peak", level);
+		}
+	}
+
+	function Ghost()
+	{
+		local names = ["None", "Low", "Moderate", "High"], status = ["GHOST", "GHOST", "ALERTED", "SPOTTED"];
+		local text = status[alertPeak > 3 ? 3 : alertPeak] + "   Alert: " + names[alertLevel > 3 ? 3 : alertLevel];
+		if (alertLevel >= 3 || alertPeak >= 3)
+			return [text, 255, 60, 60];
+		if (alertLevel >= 2 || alertPeak >= 2)
+			return [text, 255, 200, 0];
+		return [text, 60, 255, 60];
+	}
+
+	// Where the Bow Draw Indicator goes under the screen center: below the custom crosshair, or the
+	// stock one (as size 4, gap 2).
+	function BarOffset()
+	{
+		return 12 + (custom ? size + gap : 6);
+	}
+
+	// The Bow Draw Indicator: a bar under the crosshair, grey until a release would shoot, white, green fully
+	// drawn (mousefix_bow_draw_pct and _state, set by the DLL as they change).
+	function BowBar(cx, cy)
+	{
+		local state = Config("mousefix_bow_draw_state", 0);
+		if (state == 0)
+			return;
+		local pct = Config("mousefix_bow_draw_pct", 0), x = cx - 12, y = cy + BarOffset();
+		local c = state == 3 ? [60, 255, 60] : state == 2 ? [255, 255, 255] : [150, 150, 150];
+		DarkOverlay.SetTextColor(40, 40, 40);
+		DarkOverlay.DrawLine(x, y, x + 24, y);
+		DarkOverlay.DrawLine(x, y + 1, x + 24, y + 1);
+		DarkOverlay.SetTextColor(c[0], c[1], c[2]);
+		local e = x + 24 * pct / 100;
+		if (e > x) {
+			DarkOverlay.DrawLine(x, y, e, y);
+			DarkOverlay.DrawLine(x, y + 1, e, y + 1);
+		}
+	}
+
+	// The readouts as blocks of lines, [x, y, align (0 left, 1 center, 2 right), from the bottom, lines]: by
+	// default speed and toggles under the crosshair, the loot and ghost readouts top right (as 3.5); else all
+	// in one corner. A null line keeps its row in the default layout and is left out in a corner.
+	function Blocks(c)
+	{
+		local under = [speed > 0 ? Speed() : null, toggles ? Toggles() : null];
+		local side = [loot ? Loot() : null, ghost ? Ghost() : null];
+		if (hudPos == 0) {
+			local y = bowDraw && BarOffset() + 6 > 40 ? BarOffset() + 6 : 40; // clear of the bow bar (2 high)
+			return [[c[0] / 2, c[1] / 2 + y, 1, false, under], [c[0] - 12, 12, 2, false, side]];
+		}
+		local lines = [];
+		foreach (part in [under, side])
+			foreach (l in part)
+				if (l != null)
+					lines.append(l);
+		local right = hudPos == 2 || hudPos == 4, bottom = hudPos >= 3;
+		// Bottom corners clear the health row (about 27 canvas units high at 1440p, seen live); the weapon and
+		// item icons, shown while one is selected, still can overlap.
+		return [[right ? c[0] - 12 : 12, bottom ? c[1] - 40 : 12, right ? 2 : 0, bottom, lines]];
+	}
+
+	function Width(text)
+	{
+		local w = int_ref(), h = int_ref();
 		DarkOverlay.GetStringSize(text, w, h);
-		DarkOverlay.SetTextColor(255, 255, 255);
-		DarkOverlay.DrawString(text, right - w.tointeger() - 12, 12);
+		return w.tointeger();
+	}
+
+	// Draws a block's lines with their left edges at x0 (align 0), centers (1) or right edges (2) there.
+	function DrawLines(lines, x0, y0, align)
+	{
+		foreach (i, l in lines) {
+			if (l == null)
+				continue;
+			local w = l[4];
+			DarkOverlay.SetTextColor(l[1], l[2], l[3]);
+			DarkOverlay.DrawString(l[0], align == 0 ? x0 : align == 1 ? x0 - w / 2 : x0 - w, y0 + 12 * i);
+		}
 	}
 
 	function DrawHUD()
 	{
 		try {
 			Refresh();
+			try {
+				TrackAlert();
+			} catch (e) {
+				Fail("TrackAlert", e); // the readouts still draw
+			}
 			local c = Canvas();
-			if (speed > 0)
-				Speed(c[0] / 2, c[1] / 2);
-			if (toggles)
-				Toggles(c[0] / 2, c[1] / 2);
-			if (loot)
-				Loot(c[0]);
+			blocks = Blocks(c);
+			foreach (b in blocks) // measured here: GetStringSize gives 0 in DrawTOverlay (seen live)
+				foreach (l in b[4])
+					if (l != null)
+						l.append(Width(l[0]));
+			if (hudScale == 100 || !subscribed) // scaled: DrawTOverlay draws them (subscribed: their items can be freed)
+				foreach (b in blocks)
+					DrawLines(b[4], b[0], b[3] ? b[1] - 12 * b[4].len() : b[1], b[2]);
+			if (bowDraw && ("ND" in getroottable()))
+				BowBar(c[0] / 2, c[1] / 2);
 			StockReticle(!custom);
 		} catch (e) {
 			Fail("DrawHUD", e);
+		}
+	}
+
+	function DropHud()
+	{
+		if (hudItems != null)
+			foreach (it in hudItems)
+				if (it != null)
+					DarkOverlay.DestroyTOverlayItem(it[0]);
+		hudItems = null;
+	}
+
+	// HUD Scale other than 100%: each block goes into an item of its own (cleared and drawn anew each frame,
+	// made anew when it needs more room), shown at the scale, placed so it stays on screen.
+	function DrawHudItems()
+	{
+		local PAD = 8;
+		if (hudScale == 100 || blocks == null) {
+			DropHud();
+			return;
+		}
+		if (hudItems == null || hudItems.len() != blocks.len()) {
+			DropHud();
+			hudItems = array(blocks.len(), null);
+		}
+		foreach (i, b in blocks) {
+			local lines = b[4], w = 0;
+			foreach (l in lines)
+				if (l != null && l[4] > w)
+					w = l[4];
+			if (w == 0)
+				continue;
+			// Room on the right: the drawn text is a few pixels wider than GetStringSize says (seen live: the last
+			// letter cut). In steps, so a changing number does not remake the item each frame.
+			w = (w + 2 + PAD + 31) / 32 * 32;
+			local h = 12 * lines.len() + 2, it = hudItems[i];
+			if (it == null || it[1] < w || it[2] != h) {
+				if (it != null)
+					DarkOverlay.DestroyTOverlayItem(it[0]);
+				local handle = DarkOverlay.CreateTOverlayItem(0, 0, w, h, 255, true);
+				hudItems[i] = it = handle >= 0 ? [handle, w, h] : null;
+				if (it == null) {
+					Fail("CreateTOverlayItem", "HUD block " + i);
+					continue;
+				}
+			}
+			if (!DarkOverlay.BeginTOverlayUpdate(it[0])) {
+				Fail("BeginTOverlayUpdate", "HUD block " + i);
+				continue;
+			}
+			DarkOverlay.FillTOverlay(0, 0);
+			DrawLines(lines, b[2] == 0 ? 2 : b[2] == 1 ? it[1] / 2 : it[1] - PAD, 1, b[2]);
+			DarkOverlay.EndTOverlayUpdate();
+			local sw = it[1] * hudScale / 100, sh = it[2] * hudScale / 100;
+			local x = b[2] == 0 ? b[0] - 2 * hudScale / 100 : b[2] == 1 ? b[0] - sw / 2 : b[0] - sw + PAD * hudScale / 100;
+			local y = b[3] ? b[1] - sh : b[1];
+			DarkOverlay.UpdateTOverlaySize(it[0], sw, sh);
+			DarkOverlay.UpdateTOverlayPosition(it[0], x, y);
+			DarkOverlay.DrawTOverlayItem(it[0]);
 		}
 	}
 
@@ -349,6 +598,7 @@ class MousefixHud extends IDarkOverlayHandler
 	function OnUIEnterMode()
 	{
 		itemsFor = "";
+		DropHud();
 		frame = 0; // and settings from the menu are read at the next draw
 	}
 
@@ -356,6 +606,15 @@ class MousefixHud extends IDarkOverlayHandler
 	function OnEndScript(message)
 	{
 		Drop();
+		DropHud();
+	}
+
+	function Subscribe()
+	{
+		if (!subscribed && ("ND" in getroottable()) && ("g_PlayerCore" in ND)) { // late: this script may load before thiefee's
+			ND.g_PlayerCore.Subscribe(this, "EndScript");
+			subscribed = true;
+		}
 	}
 
 	// The crosshair is TOverlay items, which have an alpha for its opacity and an exact size: one holds the
@@ -365,13 +624,16 @@ class MousefixHud extends IDarkOverlayHandler
 	function DrawTOverlay()
 	{
 		try {
+			Subscribe();
+			if (subscribed)
+				DrawHudItems();
+		} catch (e) {
+			Fail("DrawHudItems", e);
+		}
+		try {
 			if (!custom) {
 				Drop();
 				return;
-			}
-			if (!subscribed && ("g_PlayerCore" in ND)) { // here: this script may load before thiefee's
-				ND.g_PlayerCore.Subscribe(this, "EndScript");
-				subscribed = true;
 			}
 			if (!subscribed)
 				return; // items made now could not be freed at the mission's end

@@ -1,6 +1,7 @@
 /* SPDX-License-Identifier: MPL-2.0 */
-/* Self-check of thief_mousefix: menu edits, Mod Settings page, settings file, turn scale, bow zoom,
-   command hooks (toggles, bow cancel) and the bunny hop, against a fake game image.
+/* Self-check of thief_mousefix: menu edits, Mod Settings page, settings file, turn scale, bow zoom and
+   its sensitivity scaling, the bow draw state, command hooks (toggles, bow cancel, speed tiers, safe
+   detach) and the bunny hop, against a fake game image.
    Build: x86_64-w64-mingw32-gcc -I.. -o mftest.exe mftest.c
    Run in an empty folder, with the stock pages from the game's base.kpf (menu/options_controls.rml,
    menu/options_kbmbinds.rml): wine mftest.exe options_controls.rml out.rml options_kbmbinds.rml
@@ -51,6 +52,22 @@ static char *fake_creep(char *n, char *v, int x)
     rec("creep", v);
     mode[0x4c] = atof(v) != 0;
     return NULL;
+}
+static char *fake_forward(char *n, char *v, int x) { (void)n, (void)x; rec("fwd", v); return NULL; }
+static char *fake_joy(char *n, char *v, int x) { assert(!strcmp(n, "joyforward")); (void)x; rec("joy", v); return NULL; }
+static char *fake_runon(char *n, char *v, int x) { (void)n, (void)x; rec("run", v); return NULL; }
+static void fake_climb_state(void) { rec("state", "-"); }
+static void fake_climb_break(int obj, int push, int x)
+{
+    char v[32];
+    snprintf(v, sizeof v, "%d,%d,%d", obj, push, x);
+    rec("break", v);
+}
+static char *call(CmdFn hook, const char *val)
+{
+    char n[] = "cmd", v[8];
+    strcpy(v, val);
+    return hook(n, v, 0);
 }
 static int fake_equipped(void *s) { (void)s; return equipped; }
 static int fake_abort(void *s) { (void)s; abort_calls++; AT(G_BOW_ATTACK, int) = 0; return 1; }
@@ -150,7 +167,7 @@ int main(int argc, char **argv)
             assert(sig_rva[i] == signatures[i].known);
         void **v = find_pointers(base, 7, sig_at[SIG_BOW_EQUIPPED], 10, sig_at[SIG_BOW_ABORT], &n);
         assert(v && (BYTE *)v - base == 0xcc1408);
-        assert(bow_pull_ok(base) && base + sig_rva[SIG_SETUP_INPUT_CALL] == sig_at[SIG_MAIN_CMDS]);
+        assert(bow_pull_ok(base) && base + sig_rva[SIG_SETUP_INPUT_CALL] == sig_at[SIG_MAIN_CMDS] && flags_ok());
         assert(*(const double *)(base + sig_rva[SIG_FOV]) == 1.0);
         assert(((BYTE **)(base + sig_rva[SIG_BINDER_VTBL]))[22] == sig_at[SIG_BINDER_ADD]);
         assert(((void **)(base + sig_rva[SIG_RML_VTBL]))[1] == sig_at[SIG_RML_OPEN] &&
@@ -177,6 +194,14 @@ int main(int argc, char **argv)
     assert(edit(argv[3], NULL) == 0); /* no Bow Zoom key without the command */
     commands_set_up = 1;
     assert(edit(argv[3], "binds.rml") == 1);
+    {
+        long n;
+        char *b = read_file("binds.rml", &n);
+        b = realloc(b, n + 1), b[n] = 0;
+        assert(strstr(b, "command=\"+mousefix_zoom\"") && strstr(b, "command=\"+mousefix_detach\"") &&
+               strstr(b, "command=\"+runon\""));
+        free(b);
+    }
     options_status = "off";
     assert(edit(argv[1], NULL) == 2); /* options off: no link */
     options_status = NULL;
@@ -213,10 +238,12 @@ int main(int argc, char **argv)
     load_settings();
     assert(SET(S_BOW_AIM) == 1 && SET(S_ZOOM_DELAY) == 3 && SET(S_BLOCK_CANCELS_BOW) == 1);
     const char *bad[] = {"block_toggle=2", "nokey=1", "bow_zoom_delay=abc", "bow_zoom_delay=", "=1",
-                         "bow_zoom_delay=3x", "crosshair_opacity=5", "bow_aim_sensitivity=nan", "x"};
+                         "bow_zoom_delay=3x", "crosshair_opacity=5", "bow_aim_sensitivity=nan", "x",
+                         "hud_position=2.5", "block_toggle=0.5", "crosshair_size=4.5"}; /* choices: whole */
     for (size_t i = 0; i < sizeof bad / sizeof *bad; i++)
         menu_setting(bad[i]);
-    assert(SET(S_BLOCK_TOGGLE) == 0 && SET(S_ZOOM_DELAY) == 3 && SET(S_CH_OPACITY) == 100);
+    assert(SET(S_BLOCK_TOGGLE) == 0 && SET(S_ZOOM_DELAY) == 3 && SET(S_CH_OPACITY) == 100 && SET(S_HUD_POS) == 0 &&
+           SET(S_CH_SIZE) == 4);
     config_set = fake_config_set;
     scripts_told = 1;
     menu_setting("crosshair=2");
@@ -282,6 +309,13 @@ int main(int argc, char **argv)
     load_settings();
     assert(SET(S_CROSSHAIR) == 0 && SET(S_CH_SIZE) == 7 && SET(S_CH_GAP) == 2);
     SET(S_CH_SIZE) = 4;
+    f = fopen("mftest.cfg", "w"); /* a 3.5 file: the 3.6 keys keep their defaults; a fractional choice is ignored */
+    fputs("bow_aim_sensitivity 1\nloot_tracker 1\nhud_position 2.5\nbow_zoom_max 2.75\n", f);
+    fclose(f);
+    load_settings();
+    assert(SET(S_LOOT) == 1 && SET(S_HUD_POS) == 0 && SET(S_ZOOM_MAX) == 2.75 && SET(S_SPEED_TIERS) == 0 &&
+           SET(S_HUD_SCALE) == 100 && SET(S_GHOST) == 0 && SET(S_ZOOM_SENS) == 0);
+    SET(S_LOOT) = 0, SET(S_ZOOM_MAX) = 3;
 
     /* Turn: bow drawn (game / 4) becomes bow_aim x normal; sword (game / 2) normal if its slowdown is off. */
     speed = BOW_PULL_SPEED;
@@ -352,8 +386,51 @@ int main(int argc, char **argv)
     zoom_key = 0;
     speed = 0x6000;
 
+    /* Bow Zoom Sens Scaling: the turn divided by the zoom, also on top of Bow Aim Sensitivity. */
+    cam[1] = 2;
+    turn_units(-180.0f * 10, 0, o);
+    assert(o[0] == -10); /* off */
+    SET(S_ZOOM_SENS) = 1;
+    turn_units(-180.0f * 10, 0, o);
+    assert(o[0] == -5);
+    speed = BOW_PULL_SPEED;
+    SET(S_BOW_AIM) = 0.5;
+    turn_units(-180.0f * 40 / 4, 0, o);
+    assert(o[0] == -10); /* 40 x 0.5 / 2 */
+    cam[1] = 1;
+    turn_units(-180.0f * 40 / 4, 0, o);
+    assert(o[0] == -20);
+    options_status = "off"; /* G_CAMERA is not read without the options */
+    cam[1] = 2;
+    turn_units(-180.0f * 10, 0, o);
+    assert(o[0] == -20);
+    options_status = NULL;
+    SET(S_ZOOM_SENS) = 0, SET(S_BOW_AIM) = 1, cam[1] = 1, speed = 0x6000;
+    carry[0] = carry[1] = 0;
+
+    /* Bow Draw Indicator: the draw bow_zoom gets, as a state the HUD script colors. */
+    {
+        static const struct { float pull; int attack; const char *last; } steps[] = { /* the last change told */
+            {0.1f, 1, "mousefix_bow_draw_state 1 1"}, {0.15f, 1, "mousefix_bow_draw_pct 1 15"},
+            {0.16f, 1, "mousefix_bow_draw_state 1 2"}, {0.99f, 1, "mousefix_bow_draw_pct 1 99"},
+            {1, 1, "mousefix_bow_draw_state 1 3"}, {1, 0, "mousefix_bow_draw_state 1 0"}};
+        options_frame();
+        SET(S_CH_BOW_DRAW) = 1;
+        for (size_t i = 0; i < sizeof steps / sizeof *steps; i++) {
+            AT(G_BOW_ATTACK, int) = steps[i].attack;
+            bow_zoom(steps[i].attack, steps[i].pull);
+            options_frame();
+            assert(!strcmp(config_log, steps[i].last));
+        }
+        assert(bow_pull == -1);
+        SET(S_CH_BOW_DRAW) = 0;
+        AT(G_BOW_ATTACK, int) = 0;
+    }
+
     /* Command hooks, with fake game handlers and Bow service. */
     orig_block = fake_block, orig_use = fake_use, orig_jump = fake_jump, orig_creep = fake_creep;
+    orig_forward = fake_forward, orig_joyforward = fake_joy, orig_runon = fake_runon;
+    climb_state = fake_climb_state, climb_break = fake_climb_break;
     orig_lean[0] = fake_lean0, orig_lean[1] = fake_lean1, orig_lean[2] = fake_lean2;
     on_ground = fake_on_ground;
     AT(G_PLAYER_MODE, BYTE *) = mode;
@@ -369,6 +446,54 @@ int main(int argc, char **argv)
     press(hook_lean_left, "leanleft", 1), press(hook_lean_left, "leanleft", 0);
     press(hook_creep, "creepon", 1), press(hook_creep, "creepon", 0);
     EXPECT("block:1.0 block:0 use:1.0 use:0 left:1.0 left:0 creep:1.0 creep:0 ");
+    call(hook_forward, "4"), call(hook_forward, "0"), call(hook_forward, "-4");
+    EXPECT("fwd:4 fwd:0 fwd:-4 ");
+
+    /* Thief 2 Speed Tiers: forward 4 (+walkfast) walks; walk, slow and back keep their values. */
+    SET(S_SPEED_TIERS) = 1;
+    call(hook_forward, "4"), call(hook_forward, "0"), call(hook_forward, "2"), call(hook_forward, "1"),
+        call(hook_forward, "-4");
+    EXPECT("fwd:2 fwd:0 fwd:2 fwd:1 fwd:-4 ");
+    /* The stick (forward < 0): halved unless Run is held, and Run changes it at once. */
+    {
+        char joy[] = "joyforward";
+        hook_joyforward(joy, "-1", 0), hook_joyforward(joy, "-0.5", 0), hook_joyforward(joy, "0.8", 0);
+        EXPECT("joy:-0.5 joy:-0.25 joy:0.8 ");
+        hook_joyforward(joy, "-1", 0);
+        call(hook_runon, "1.0"), call(hook_runon, "0");
+        EXPECT("joy:-0.5 run:1.0 joy:-1 run:0 joy:-0.5 ");
+        hook_joyforward(joy, "0", 0);
+        call(hook_runon, "1.0"), call(hook_runon, "0");
+        EXPECT("joy:0 run:1.0 run:0 ");
+        SET(S_SPEED_TIERS) = 0;
+        hook_joyforward(joy, "-1", 0);
+        call(hook_runon, "1.0"), call(hook_runon, "0");
+        EXPECT("joy:-1 run:1.0 run:0 ");
+        hook_joyforward(joy, "0", 0);
+        calls[0] = 0;
+    }
+
+    /* Safe Detach: only while climbing (after the game's climb state update), with no push, then no grab
+       by the player for a while; a release, input off (mode 7) or no climb does nothing. */
+    call(detach_command, "1.0");
+    EXPECT("state:- ");
+    assert(!grab_blocked(5));
+    AT(G_CLIMBING, int) = 1;
+    call(detach_command, "0");
+    *(int *)(mode + 0x24) = 7;
+    call(detach_command, "1.0");
+    EXPECT("");
+    *(int *)(mode + 0x24) = 0;
+    AT(G_INPUT_LOCK, int) = 1; /* the game's movement commands ignore input then */
+    call(detach_command, "1.0");
+    EXPECT("");
+    AT(G_INPUT_LOCK, int) = 0;
+    call(detach_command, "1.0");
+    EXPECT("state:- break:5,0,0 ");
+    assert(grab_blocked(5) && !grab_blocked(6) && !grab_blocked(0));
+    regrab_until = now_ticks() - 1;
+    assert(!grab_blocked(5));
+    AT(G_CLIMBING, int) = 0;
 
     /* Block Cancels Bow: no block reaches the game, the arrow is aborted, nothing stays latched. */
     SET(S_BLOCK_TOGGLE) = 1;

@@ -52,6 +52,14 @@ SPEC = [
     ("BINDER_ADD", 0x9A4180, None, 16),
     ("CONFIG_SET", 0x949D40, None, 16),
     ("ON_GROUND", 0x5184C0, None, 16),
+    ("CMD_FORWARD", 0x497810, None, 16),
+    ("CLIMB_STATE", 0x497750, None, 16),        # refreshes the climbing flag (crouch and jump call it first)
+    ("CLIMB_BREAK", 0x4DF330, None, 16),        # (obj, push, 0): ends a climb; crouch_unmount passes push 0
+    ("CLIMB_GRAB", 0x4DFBA0, None, 16),         # (obj): grabs a rope or ladder touched; 0 if none
+    ("CMD_JOYFORWARD", 0x497A60, None, 16),
+    ("CMD_RUNON", 0x499150, None, 16),
+    # forward again, through its checks: cmp [mode+0x24], 7 (input off), then cmp [input lock], 0
+    ("INPUT_LOCK", 0x497810, 0x497848, 0x45),
 ]
 # data the gameplay options read: a referencing instruction is picked, inside the bow zoom update if
 # it has one
@@ -59,7 +67,7 @@ DATA = [
     ("PLAYER", 0xF721CF8), ("PLAYER_MODE", 0xF721D00), ("BOW_ATTACK", 0xF679E0), ("SWORD_OUT", 0xF67C7C),
     ("BLOCK_QUEUED", 0xF67C88), ("BLOCKING", 0xF67C98), ("BOW_ZOOM_ON", 0xF679B0), ("BOW_ZOOM", 0xF679AC),
     ("ARM_TIME", 0xF721D1C), ("CAMERA", 0xF721CF0), ("NOW_MS", 0x19DE0C0), ("ZOOM_OUT_START", 0xF725630),
-    ("ZOOM_OUT_FROM", 0xF725634),
+    ("ZOOM_OUT_FROM", 0xF725634), ("CLIMBING", 0x19C8048),
 ]
 PREFER = (0x455490, 0x4555AC)
 MAX_LEN = 400  # the lean commands differ only far in

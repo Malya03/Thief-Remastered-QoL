@@ -1,4 +1,4 @@
-# Thief Remastered QoL (thief_mousefix 3.5)
+# Thief Remastered QoL (thief_mousefix 3.6)
 
 Exact 1:1 mouse turning, an Overwatch-style Field of View and a set of quality-of-life options for
 **Thief: The Dark Project Remastered** (Steam, app 4200960), on Windows and on Linux with Proton.
@@ -26,11 +26,24 @@ This repository holds only the mod's own source code and assets. It contains no 
   - Bow Aim Toggle: a click draws the bow, the next click shoots.
   - Bow Zoom Delay and Bow Zoom Maximum set the automatic zoom.
   - A **Bow Zoom (thief_mousefix)** key zooms while held. Its console command is `+mousefix_zoom`.
+  - Bow Zoom Sens Scaling, **Focal Length (0% MDH)**: while zoomed, turning slows by the zoom
+    factor, so a 3x zoom turns a third as far per count.
+  - Bow Draw Indicator (Crosshair page): a bar under the crosshair fills as the bow draws. It is
+    grey until a release would shoot, then white, and green fully drawn. The page preview does not
+    show it.
 - **Arrow cancel.** Block Cancels Bow lowers a drawn bow and keeps the arrow. It works in hold mode
   and in toggle mode.
 - **Sword turn slowdown fix.** Turn Slowdown can be turned off, so the view keeps full speed while
   you swing or block with the sword or the blackjack.
 - **Toggles** for Block, Lean (another lean key switches straight to that lean) and Creep.
+- **Rope/Ladder Safe Detach.** A **Rope/Ladder Safe Detach (thief_mousefix)** key
+  (`+mousefix_detach`) lets go of a rope or ladder without the push-off of a jump. No rope or
+  ladder can grab you again for 0.4 seconds.
+- **Thief 2 Speed Tiers.** Forward walks at half the stock speed, as in Thief 2. Hold the **Run
+  (thief_mousefix: Thief 2 Speed Tiers)** key (`+runon`) to move at the stock speed, and creep
+  (held or with Creep Toggle) for a quarter of it. A gamepad stick gets the same: pushed fully
+  forward it walks, and with the Run key held it moves at the stock speed. Back and sideways stay at the
+  stock speed. With Speed Tiers off, Run does nothing.
 - **Auto Bunny Hop.** Hold jump to hop the moment you land. Mantle While Hopping controls whether
   hops grab ledges.
 - **Custom crosshair with a live preview.**
@@ -41,7 +54,17 @@ This repository holds only the mod's own source code and assets. It contains no 
 - **HUD readouts.**
   - Speed (horizontal or 3D).
   - Toggle indicators: CREEP, LEAN L/R/F, BLOCK, BOW AIM.
-  - Loot tracker: `Loot: found / all`. The total survives save and load.
+  - Loot tracker: Found / Total, Found, or Remaining. With a loot goal it adds what is left to the
+    goal, turns green once the goal is met and gold at all the loot. The total survives save and
+    load. Loot that appears later in the mission raises the total once you find more than it.
+  - Ghost / Alert (off by default): GHOST while no guard got past low alert, ALERTED once one
+    reached moderate, SPOTTED once one reached high, and the highest alert now. It counts only
+    hostile AIs and only their alert about you: rats, neutral AIs and guards fighting each other
+    do not count. A guard alerted by a body or a noise counts if it is also aware of you. It is
+    tracked even while the readout is off, and it is not taken from the game's end-of-mission
+    stats.
+  - HUD Position: Default (speed and toggles under the crosshair, loot and ghost top right) or all
+    in one corner. HUD Scale: 50 to 300%.
 - **dxgi chaining.** A ReShade or Luma `dxgi.dll` still works: the mod's loader passes every call on
   to it.
 - **Update safety.** The mod finds the code it patches by AOB signatures, each of which must match
@@ -50,6 +73,9 @@ This repository holds only the mod's own source code and assets. It contains no 
 Everything is set in **Options > Controls > Mod Settings**. The crosshair is on its own
 **Crosshair** page, opened from there. **Reset Mod Settings to Defaults** sets every value on both
 pages back to its default. It keeps Mouse Sensitivity, Bow Aim Sensitivity and Field of View.
+
+The Bow Zoom, Safe Detach and Run keys are in **Options > Controls > Keyboard Bindings**, above Use
+Item. They have no default key.
 
 ## Sensitivity conversion
 
@@ -76,7 +102,7 @@ and horizontal turning match.
 3. If the folder already has a `dxgi.dll` from ReShade or Luma, rename it to `dxgi_reshade.dll`
    first. The mod then chains to it (see [dxgi chaining](#dxgi-chaining-thief_mousefixini)).
 4. Start the game. In **Extras > Mods**, tick **thief_mousefix**, then **Apply**.
-5. Check `thief_mousefix.log` in the game folder: it should say `thief_mousefix 3.5: active`.
+5. Check `thief_mousefix.log` in the game folder: it should say `thief_mousefix 3.6: active`.
 
 ### Linux (Proton)
 
@@ -149,8 +175,18 @@ This builds:
 ### Tests
 
 `test/mftest.c` checks the mod against a fake game image. It covers the menu edits, both settings
-pages, the settings file with defaults and reset, the turn scale, bow zoom, the command hooks and
-the bunny hop.
+pages, the settings file with defaults, reset and a 3.5 file, the turn scale, bow zoom and its
+sensitivity scaling, the bow draw state, the command hooks (toggles, speed tiers on keys and the
+stick, safe detach) and the bunny hop.
+
+`test/hud_test.nut` checks the HUD script without the game: the loot count, the ghost / alert
+filter, and the layout (the speed readout clear of the bow bar, corners, HUD Scale). It needs the
+Squirrel 3 interpreter `sq`. That is optional: `build.sh` runs the test when `sq` is on `PATH` or
+`SQ=/path/to/sq` is set, and skips it otherwise. From the repository root:
+
+```bash
+sq test/hud_test.nut
+```
 
 It needs two stock menu pages from the game's `base.kpf`. They are not in this repository. Run the
 tests in an empty folder:
@@ -171,7 +207,8 @@ wine mftest.exe options_controls.rml out.rml options_kbmbinds.rml
 lua <repo>/test/page_keys.lua
 ```
 
-`page_keys.lua` checks the menu Lua: the key wrapper and the crosshair preview. It runs on Lua 5.1
+`page_keys.lua` checks the menu Lua: the key wrapper, the crosshair preview, and that the
+Crosshair page has its Bow Draw Indicator row and headers short enough for one line. It runs on Lua 5.1
 to 5.4 and LuaJIT.
 
 A fifth `mftest.exe` argument, the path to your `Thief1Remastered.exe`, also checks every
@@ -194,8 +231,11 @@ After a game update, update the addresses in the script's `SPEC` table and gener
 
 ## Known notes
 
-- The crosshair needs **Remastered Graphics** (Options > Game, main menu only). With Classic
-  graphics the speed, toggle and loot readouts still show.
+- The crosshair, the Bow Draw Indicator and HUD Scale need **Remastered Graphics** (Options >
+  Game, main menu only). With Classic graphics the speed, toggle, loot and ghost readouts still
+  show at 100%.
+- In a bottom corner the HUD sits above the health row. The weapon and item icons, shown while one
+  is selected, can overlap it.
 - The FOV is checked on 16:9 only. Other aspect ratios keep the 16:9 view's height.
 - Made for Steam build 27330325 (December 2026).
 - Tested on Linux with Proton. **Not yet verified on Windows 11, or with ReShade or Luma chained.**
