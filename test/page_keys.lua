@@ -1,7 +1,7 @@
 -- SPDX-License-Identifier: MPL-2.0
 -- Self-check of the Mod Settings page's key wrapper (mousefix.page) and the Crosshair page's preview
 -- (mousefix.shape, mousefix.preview), with stub menu tables and elements.
--- Run in the folder where mftest.exe wrote mod_page.rml and crosshair_page.rml: lua page_keys.lua (Lua 5.1 to 5.4, LuaJIT).
+-- Run in the folder where mftest.exe wrote mod_page.rml, fallback_page.rml and crosshair_page.rml: lua page_keys.lua (Lua 5.1 to 5.4, LuaJIT).
 local f = assert(io.open('mod_page.rml', 'rb'))
 local script = assert(f:read('*a'):match('<script>\n(.-)</script>'))
 f:close()
@@ -47,8 +47,12 @@ f:close()
 local scripts = {}
 for sc in page:gmatch('<script>\n(.-)</script>') do scripts[#scripts + 1] = sc end
 assert(page:find('id="mf_crosshair_bow_draw"', 1, true), 'Bow Draw Indicator row')
-for h in page:gmatch('<options_header>(.-)</options_header>') do -- 51: the longest seen on one line, live
-    assert(#h <= 51, 'header wraps over its rule: ' .. h)
+for _, name in ipairs({'mod_page.rml', 'fallback_page.rml', 'crosshair_page.rml'}) do
+    f = assert(io.open(name, 'rb'))
+    for h in f:read('*a'):gmatch('<options_header>(.-)</options_header>') do -- 51: the longest seen on one line, live
+        assert(#h <= 51, 'header wraps over its rule: ' .. h)
+    end
+    f:close()
 end
 assert(#scripts == 2 and scripts[1] == script)
 page_load('menu/options_crosshair.rml')

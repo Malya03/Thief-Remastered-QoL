@@ -6,7 +6,8 @@ Usage: tools/make_signatures.py Thief1Remastered.exe > signatures.inc
 
 Each entry below names an address in the exe this was made for (Steam build 27330325): where a
 signature starts and, for data, the instruction whose RIP-relative operand (or call target) gives the
-address. A signature is that code with every rel32 displacement wildcarded, grown an instruction at a
+address, or whose displacement gives the offset of a field. A signature is that code with every rel32
+displacement (and those field offsets) wildcarded, grown an instruction at a
 time until it matches once in .text. The C side requires exactly one match per signature, decodes the
 operand, and checks the result lands in the right kind of section. After a game update, find the new
 addresses (the old signatures that still match help), edit SPEC and run this again.
@@ -42,8 +43,6 @@ SPEC = [
     ("CMD_LEANRIGHT", 0x4989F0, None, 16),
     ("CMD_LEANFORWARD", 0x498B70, None, 16),
     ("CMD_CREEPON", 0x499070, None, 16),
-    ("SWORD_SPEED_A", 0x458245, None, 10),      # head_speed = 0x3000 at a block start
-    ("SWORD_SPEED_B", 0x45883C, None, 10),      # and at its end
     ("BOW_EQUIPPED", 0x450360, None, 16),
     ("BOW_ABORT", 0x4503B0, None, 16),
     ("BOW_SERVICE", 0x2E1A68, 0x2E1A68, 7),
@@ -60,6 +59,23 @@ SPEC = [
     ("CMD_RUNON", 0x499150, None, 16),
     # forward again, through its checks: cmp [mode+0x24], 7 (input off), then cmp [input lock], 0
     ("INPUT_LOCK", 0x497810, 0x497848, 0x45),
+    ("BINDER_FIRST", 0x9A4860, None, 16),       # the first key a command is bound to
+    # the binder's key capture: the filter call at +0x1e and je to its end, and its exit that waits on
+    ("CAPTURE_FILTER", 0x95B4D6, 0x95B4F8, 0x28),
+    ("CAPTURE_KEEP", 0x95B794, None, 16),
+    ("BIND_ROW", 0x280E73, 0x280E79, 13),       # a binding row begins to wait for a key: mov [row], rbx
+    ("BIND_STARTED", 0x280F71, 0x280F76, 13),   # and movsd [start time], xmm0
+    ("BIND_REDRAW", 0x280620, None, 16),
+    # fields (see FIELDS): the key's name in the capture's frame, the modifiers held in the binder context
+    ("CAPTURE_NAME", 0x95B4D6, 0x95B4F0, 0x28),
+    ("CAPTURE_MODS", 0x95B794, 0x95B794, 16),
+    # and a binding row's label, command and filter, where the row draws itself
+    ("ROW_LABEL", 0x280765, 0x280765, 16),
+    ("ROW_COMMAND", 0x280813, 0x280813, 0x1A),
+    ("ROW_FILTER", 0x280813, 0x280826, 0x1A),
+    # CheckParm("-skipmovies"), test eax, eax, and the jump at +0x16: startup logos, intro movie
+    ("SKIP_LOGOS", 0x15F579, None, 0x18),
+    ("SKIP_INTRO", 0x4380C5, None, 0x18),
 ]
 # data the gameplay options read: a referencing instruction is picked, inside the bow zoom update if
 # it has one
@@ -67,8 +83,11 @@ DATA = [
     ("PLAYER", 0xF721CF8), ("PLAYER_MODE", 0xF721D00), ("BOW_ATTACK", 0xF679E0), ("SWORD_OUT", 0xF67C7C),
     ("BLOCK_QUEUED", 0xF67C88), ("BLOCKING", 0xF67C98), ("BOW_ZOOM_ON", 0xF679B0), ("BOW_ZOOM", 0xF679AC),
     ("ARM_TIME", 0xF721D1C), ("CAMERA", 0xF721CF0), ("NOW_MS", 0x19DE0C0), ("ZOOM_OUT_START", 0xF725630),
-    ("ZOOM_OUT_FROM", 0xF725634), ("CLIMBING", 0x19C8048),
+    ("ZOOM_OUT_FROM", 0xF725634), ("CLIMBING", 0x19C8048), ("CREEP_HELD", 0xF725A94),
 ]
+# instructions whose displacement is the offset of a field: {RVA: bytes in it}. It is wildcarded like a
+# rel32, and a SPEC entry that decodes one of these gives the offset, not an RVA
+FIELDS = {0x95B4F0: 1, 0x95B794: 4, 0x280765: 4, 0x280813: 4, 0x28081F: 4, 0x280826: 4}
 PREFER = (0x455490, 0x4555AC)
 MAX_LEN = 400  # the lean commands differ only far in
 
@@ -104,6 +123,9 @@ def masked(insn):
     """Bytes of one instruction, None where a rel32 displacement or call/jump target is."""
     rva, b, text = insn
     pat = list(b)
+    if rva in FIELDS:
+        pat[-FIELDS[rva]:] = [None] * FIELDS[rva]  # no immediate after it in any of them
+        return pat
     m = re.search(r"# 0x([0-9a-f]+)", text)
     if m and "rip" in text:
         disp = struct.pack("<i", int(m.group(1), 16) - BASE - (rva + len(b)))
@@ -121,11 +143,14 @@ def count(text, pat):
 
 
 def operand(exe, rva):
-    """(offset of the rel32 in the instruction at rva, its length, the RVA it gives)."""
+    """(offset of the rel32 in the instruction at rva, its length, the RVA it gives); for a field, the
+    displacement's place, its length and the offset it holds."""
     insn = disasm(exe, rva, 16)[0]
     pat = masked(insn)
     assert None in pat, insn
     at = pat.index(None)
+    if rva in FIELDS:
+        return at, FIELDS[rva], struct.unpack_from({1: "<b", 4: "<i"}[FIELDS[rva]], insn[1], at)[0]
     return at, len(pat), rva + len(pat) + struct.unpack_from("<i", insn[1], at)[0]
 
 

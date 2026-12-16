@@ -62,10 +62,11 @@
  *   in the turn hook; Block Toggle (a press blocks until the next press or an attack).
  * - Lean Toggle (another lean key switches straight to that lean), Creep Toggle, Auto Bunny Hop
  *   (jump held: jump again on landing; Mantle While Hopping Off stops holding jump for mantles).
- *   Thief 2 Speed Tiers: the forward key (+walkfast, forward 4) walks (forward 2, 5.5), and the Run key
- *   (+runon, a Keyboard Bindings row) doubles that to 11 and Creep halves it, as Thief 2's own binds do
- *   (Thief 2's speed code is the same: 5.5 x 2 or x 0.5); back and sidestep stay fast, as there.
- *   A gamepad stick (+joyforward) gets the same: forward is halved unless Run is held.
+ *   Thief 2 Speed Tiers, Walk by Default: the forward key (+walkfast, forward 4) walks (forward 2, 5.5),
+ *   and the Run / Walk key (+runon, a Keyboard Bindings row) doubles that to 11 and Creep halves it, as
+ *   Thief 2's own binds do (Thief 2's speed code is the same: 5.5 x 2 or x 0.5); back and sidestep stay
+ *   fast, as there. A gamepad stick (+joyforward) gets the same: forward is halved unless Run is held.
+ *   Run by Default: forward stays 11 as in Thief 1, the Run / Walk key walks (5.5), Creep gives 2.75.
  * - Rope/Ladder Safe Detach (+mousefix_detach, a Keyboard Bindings row): lets go of a rope or ladder
  *   the way crouch does with crouch_unmount set (the climb break with no push), and for 0.4 s the
  *   player cannot grab a rope or ladder again (the grab check returns "none").
@@ -74,16 +75,24 @@
  *   see tell_toggles), a Loot Tracker (with the mission's loot goal) and a Ghost / Alert readout, at a
  *   HUD Position and HUD Scale, drawn by the package's sq_scripts/thief_mousefix.nut from Dark config
  *   variables the module sets (mousefix_*). The crosshair and the bow indicator need Remastered Graphics.
+ * - Skip Intro Logos, Skip Intro Movie: the two checks the game's own -skipmovies makes at startup, for
+ *   the logos and for the intro, are patched; the main menu's Intro and the mission movies still play.
  * - Reset to Defaults on the Mod Settings page; settings are also written when the game quits
  *   (SDL_Quit, else DLL_PROCESS_DETACH) if a change is still waiting for its half second.
+ *
+ * Key bindings pages: a click on the footer's Reset Bind, Clear Bind or Binding ran the Controls page's
+ * Revert (Mouse Sensitivity 3, Vertical Scale 1, ...), so the footer takes no clicks there. A key that
+ * another action uses shows that action and needs a second press (capture_key). The module's commands
+ * have default keys (set_default_keys).
+ *
  * The toggles wrap the game's command handlers in its static command tables and the module registers
  * its own command; the engine copies those tables when it sets up input, before the first mission, so
- * these need the dxgi.dll start.
+ * these, the default keys and the skipped startup videos need the dxgi.dll start.
  *
  * Finding the game: the module looks every piece of code it patches, calls or reads the data of by a
  * byte signature (signatures.inc, made by tools/make_signatures.py), each of which must match exactly
  * once in .text; addresses of data come from the RIP-relative operands inside the matched code and must
- * land in a data section. If a signature for the mouse fix fails, nothing is patched; if one for the
+ * land in a data section, and offsets in the game's structures from that code too. If a signature for the mouse fix fails, nothing is patched; if one for the
  * gameplay options fails, only those stay off. The log names each one that failed.
  */
 #include <windows.h>
@@ -94,7 +103,7 @@
 #include <stdlib.h>
 #include <string.h>
 
-#define MOUSEFIX_VERSION "3.6"
+#define MOUSEFIX_VERSION "3.7"
 #define BOW_PULL_SPEED 6144           /* turn / 4 while the bow is drawn */
 #define SWORD_SPEED 0x3000            /* turn / 2 while the sword swings or blocks */
 #define SETTING_DOC "thief_mousefix:" /* document name the menu opens for a change, then key=value */
@@ -105,21 +114,24 @@
 #define STALE_MS 250                 /* polling gaps / unconsumed deltas older than this are not look input */
 #define BOW_READY 0.15f /* the draw a release shoots from; below, the arrow goes back (0x140455f11: > 0.15) */
 #define REGRAB_MS 400   /* after Safe Detach, no rope or ladder grab for this long */
+#define CONFIRM_MS 400  /* a key in use: a second press sooner than this (a wheel notch) does not replace */
 
 /* The game's code and data, found at startup (see "Finding the game" above). */
 typedef struct {
     const char *name;
-    int at, disp, len; /* -1: the signature is the place; else the instruction at +at, rel32 at +disp */
-    DWORD known;       /* the RVA in Steam build 27330325, for the log */
+    /* at -1: the signature is the place. len > 4: the instruction at +at, rel32 at +disp. len 4 or 1: the
+       offset of a field, in the instruction at +at, that many bytes at +disp. */
+    int at, disp, len;
+    DWORD known;       /* the RVA (or offset) in Steam build 27330325, for the log */
     const char *sig;   /* hex bytes, ?? for any */
 } Signature;
 #include "signatures.inc"
 #define SIG_FIRST_OPTION SIG_SETUP_INPUT_CALL /* before: the mouse fix, FOV and menu; from here: options */
 static BYTE *sig_at[SIG_COUNT]; /* where each signature matched */
-static DWORD sig_rva[SIG_COUNT]; /* the RVA it gives: its operand's target, or where it matched */
+static DWORD sig_rva[SIG_COUNT]; /* the RVA it gives (its operand's target, or where it matched), or the offset */
 static DWORD bow_vtbl_rva;       /* found by the slots it holds, IsEquipped [7] and AbortAttack [10] */
 #define G_PLAYER sig_rva[SIG_PLAYER]           /* int: the player object */
-#define G_PLAYER_MODE sig_rva[SIG_PLAYER_MODE] /* BYTE *: +0x4b jump held, +0x4c creeping, +0x4e leaning */
+#define G_PLAYER_MODE sig_rva[SIG_PLAYER_MODE] /* BYTE *: +0x4b jump held, +0x4c half or double speed, +0x4d double, +0x4e leaning */
 #define G_BOW_ATTACK sig_rva[SIG_BOW_ATTACK]   /* int: a bow attack (draw or hold) is on */
 #define G_SWORD_OUT sig_rva[SIG_SWORD_OUT]     /* int: sword equipped */
 #define G_BLOCK_QUEUED sig_rva[SIG_BLOCK_QUEUED] /* int: block pressed before the sword was ready */
@@ -135,6 +147,9 @@ static DWORD bow_vtbl_rva;       /* found by the slots it holds, IsEquipped [7] 
 #define G_BINDER sig_rva[SIG_BINDER]           /* the input binder; its vtable [22] registers a command table */
 #define G_CLIMBING sig_rva[SIG_CLIMBING]       /* int: the player holds a rope or ladder, as of the last climb state */
 #define G_INPUT_LOCK sig_rva[SIG_INPUT_LOCK]   /* int: movement commands are ignored (the game's own check) */
+#define G_BIND_ROW sig_rva[SIG_BIND_ROW]       /* the key binding row (element) waiting for a key, or NULL */
+#define G_BIND_STARTED sig_rva[SIG_BIND_STARTED] /* double: when it began to wait */
+#define G_CREEP_HELD sig_rva[SIG_CREEP_HELD]   /* int: creepon is on, as of the last press or release */
 #define CLIMB_STATE_LEN 0xb6                   /* the function's length in build 27330325 (.pdata) */
 
 enum { SITE_POLL, SITE_AXIS_X, SITE_AXIS_Y, SITE_TURN, SITE_FOV, SITE_COUNT };
@@ -182,7 +197,17 @@ static const struct {
     "<shock2_bind filter=\"kbm\" label=\"Bow Zoom (thief_mousefix)\" command=\"+mousefix_zoom\" />\n"           \
     "<shock2_bind filter=\"kbm\" label=\"Rope/Ladder Safe Detach (thief_mousefix)\" "                           \
     "command=\"+mousefix_detach\" />\n"                                                                     \
-    "<shock2_bind filter=\"kbm\" label=\"Run (thief_mousefix: Thief 2 Speed Tiers)\" command=\"+runon\" />\n"
+    "<shock2_bind filter=\"kbm\" label=\"Run / Walk (thief_mousefix: Speed Tiers)\" command=\"+runon\" />\n"
+/* Key binding pages. The stock footer's Reset Bind, Clear Bind and Binding run the Controls page's Revert
+   when clicked (Mouse Sensitivity 3, Vertical Scale 1, no inversion, stick settings) and change no key:
+   they only show keys here. A row without a key shows an empty key. */
+#define BINDS_AFTER "<link type=\"text/rcss\" href=\"rcss/binds.rcss\" />"
+#define BINDS_STYLE                                                                                    \
+    "\n<style>\n"                                                                                      \
+    "menu_action.binds:not(.remains_right) { pointer-events: none; }\n"                                \
+    "shock2_bindbuttons:empty { width: 24dp; height: 34dp; margin-top: 18dp;"                           \
+    " border: 2dp #696969; border-radius: 6dp; }\n"                                                    \
+    "</style>"
 /* Goes before </head> of an edited page. The field looks like the stock value box (options.rcss
    kex_range_value). The Lua shows values the way the menu formats floats (%.3f without trailing
    zeros); it has no '<' or '&', which the document parser would take for markup. */
@@ -474,7 +499,8 @@ enum {
     S_BOW_AIM, S_BOW_AIM_TOGGLE, S_BLOCK_CANCELS_BOW, S_ZOOM_DELAY, S_ZOOM_MAX, S_SWORD_SLOWDOWN,
     S_BLOCK_TOGGLE, S_LEAN_TOGGLE, S_CREEP_TOGGLE, S_BHOP, S_BHOP_MANTLE, S_CROSSHAIR, S_CH_SIZE, S_CH_GAP,
     S_CH_THICKNESS, S_CH_OPACITY, S_SPEED, S_TOGGLE_HUD, S_LOOT, S_CH_DOT, S_CH_COLOR, S_CH_HL_COLOR,
-    S_CH_OUTLINE, S_CH_HL, S_ZOOM_SENS, S_SPEED_TIERS, S_HUD_POS, S_HUD_SCALE, S_GHOST, S_CH_BOW_DRAW, S_COUNT
+    S_CH_OUTLINE, S_CH_HL, S_ZOOM_SENS, S_SPEED_TIERS, S_HUD_POS, S_HUD_SCALE, S_GHOST, S_CH_BOW_DRAW,
+    S_SKIP_LOGOS, S_SKIP_INTRO, S_KEYS_SET, S_COUNT
 };
 static struct {
     const char *key;
@@ -506,11 +532,14 @@ static struct {
     [S_CH_OUTLINE] = {"crosshair_outline", 0, 0, 2, "mousefix_ch_outline"}, /* dark border, HUD units */
     [S_CH_HL] = {"crosshair_highlight", 1, 0, 2, "mousefix_ch_hl"}, /* on what can be used: none, color, expand */
     [S_ZOOM_SENS] = {"bow_zoom_sens_scaling", 0, 0, 1, NULL}, /* off, focal length (0% MDH): turn / zoom */
-    [S_SPEED_TIERS] = {"thief2_speed_tiers", 0, 0, 1, NULL},
+    [S_SPEED_TIERS] = {"thief2_speed_tiers", 0, 0, 2, NULL}, /* off, walk by default, run by default */
     [S_HUD_POS] = {"hud_position", 0, 0, 4, "mousefix_hud_pos"}, /* default, top left, top right, bottom l, r */
     [S_HUD_SCALE] = {"hud_scale", 100, 50, 300, "mousefix_hud_scale"}, /* % of the text readouts */
     [S_GHOST] = {"ghost_hud", 0, 0, 1, "mousefix_ghost"},
     [S_CH_BOW_DRAW] = {"crosshair_bow_draw", 0, 0, 1, "mousefix_bow_draw"}, /* draw bar under the crosshair */
+    [S_SKIP_LOGOS] = {"skip_intro_logos", 1, 0, 1, NULL},
+    [S_SKIP_INTRO] = {"skip_intro_movie", 1, 0, 1, NULL},
+    [S_KEYS_SET] = {"default_keys_set", 0, 0, 1, NULL}, /* set_default_keys ran: on no page, never reset */
 };
 /* Crosshair styles and colors; the HUD script and the preview's Lua (crosshair_page) draw them, with
    the same geometry and the same colors (intrface/mousefix_c<i>.png in the package for its bars). */
@@ -538,6 +567,7 @@ static void (*climb_state)(void);                     /* sets G_CLIMBING (and th
 static void (*climb_break)(int obj, int push, int x); /* push 0: let go without the jump-off */
 static void (*config_set)(const char *name, int type, INT64 value);
 static int (*on_ground)(int obj);
+static void (*bind_redraw)(void *row);               /* a key binding row: its label and keys anew */
 static const char *options_status = "not installed"; /* NULL once the gameplay options are active */
 static int commands_set_up;    /* the engine set up input after the module hooked it */
 static int scripts_told;       /* the script variables are set (config is up by the first menu) */
@@ -545,6 +575,9 @@ static BYTE mod_cmds[3][0x98]; /* the module's command table: +mousefix_zoom, +m
 static volatile int zoom_key, jump_key;
 static float bow_pull = -1;   /* the draw bow_zoom was last given (0 to 1), -1 with no bow attack */
 static int run_held;          /* +runon is held (Speed Tiers) */
+static int walk_held;         /* +runon is held as the Walk key (Speed Tiers: Run by Default) */
+static int creep_on;          /* the creep key is held, or Creep Toggle holds it */
+static double forward_key;    /* the forward key's last value: 4 (+walkfast), 0 let go */
 static double joy_forward;    /* the stick's last +joyforward value */
 static int regrab_obj;        /* Safe Detach: this object grabs no rope or ladder before regrab_until */
 static LONGLONG regrab_until;
@@ -567,7 +600,10 @@ void axis_y_tramp(void);
 void turn_tramp(void);
 void fov_tramp(void);
 void grab_tramp(void);
+void capture_tramp(void);
 __attribute__((used)) BYTE *grab_resume; /* the grab check, past the 6 bytes grab_tramp runs */
+__attribute__((used)) BYTE *capture_bind, *capture_end, *capture_keep; /* where capture_tramp goes on */
+__attribute__((used)) int capture_name, capture_mods; /* the key's name from rbp, the modifiers held from r15 */
 
 /* Trampolines are entered by a call from the patch site, so rsp is 8 mod 16 on entry. */
 __asm__(
@@ -667,7 +703,25 @@ __asm__(
     "    ret\n"
     "1:  movq %rsp, %rax\n"
     "    movl %ecx, 8(%rax)\n"
-    "    jmp *grab_resume(%rip)\n");
+    "    jmp *grab_resume(%rip)\n"
+    /* Jumped to from the binder's key capture in place of: call rax (the menu's filter for the key); test
+       eax, eax; je end. The stack is as in the capture function's body. A key the filter takes goes to
+       capture_key, which can have the capture ignore it and wait on. */
+    ".globl capture_tramp\n"
+    "capture_tramp:\n"
+    "    call *%rax\n"
+    "    testl %eax, %eax\n"
+    "    jz 1f\n"
+    "    movslq capture_name(%rip), %rcx\n"
+    "    addq %rbp, %rcx\n"
+    "    movslq capture_mods(%rip), %rdx\n"
+    "    addq %r15, %rdx\n"
+    "    call capture_key\n"
+    "    testl %eax, %eax\n"
+    "    jz 2f\n"
+    "    jmp *capture_keep(%rip)\n"
+    "1:  jmp *capture_end(%rip)\n"
+    "2:  jmp *capture_bind(%rip)\n");
 
 static LONGLONG now_ticks(void)
 {
@@ -806,12 +860,15 @@ static UINT WINAPI hook_get_raw_input_buffer(PRAWINPUT data, PUINT size, UINT he
 /* Strings for the calls the module makes to command handlers (they read the value, use_weapon also
    the name, which it shares with use_item). */
 static char cmd_down[] = "1.0", cmd_up[] = "0", name_block[] = "block", name_use[] = "use_weapon",
-            name_jump[] = "jump";
+            name_jump[] = "jump", name_creep[] = "creepon", name_forward[] = "forward", cmd_fast[] = "4";
 static int block_latched;   /* Block Toggle passed a press on and keeps its release */
 static int aim_latched;     /* Bow Aim Toggle passed a press (the draw) on and keeps its release */
 static int lean_held = -1;  /* the lean Lean Toggle holds: 0 left, 1 right, 2 forward */
 static int keep_block, keep_use, keep_lean[3], keep_creep; /* releases the module keeps from the game */
 static int use_down;        /* the attack button is held (its press reached the game) */
+
+static void format_settings(void);
+static volatile LONGLONG save_due; /* QPC time to write thief_mousefix.cfg (a setting changed), 0 if none */
 
 static int pressed(const char *val)
 {
@@ -931,28 +988,70 @@ static char *lean(int i, char *name, char *val, int x)
     lean_held = mode && mode[0x4e] ? i : -1;
     return r;
 }
+static void release_lean(void)
+{
+    static char name[] = "leanleft"; /* the handlers do not read it */
+    const BYTE *mode = AT(G_PLAYER_MODE, BYTE *);
+    int i = lean_held;
+
+    lean_held = -1;
+    if (mode && mode[0x4e]) /* else the game has ended it */
+        orig_lean[i](name, cmd_up, 0);
+}
 static char *hook_lean_left(char *name, char *val, int x) { return lean(0, name, val, x); }
 static char *hook_lean_right(char *name, char *val, int x) { return lean(1, name, val, x); }
 static char *hook_lean_forward(char *name, char *val, int x) { return lean(2, name, val, x); }
 
+static void retier(void);
+
+/* Whether the player creeps by the creep key (held or toggled), not by the Walk key. */
+static int creeping(void)
+{
+    return creep_on && AT(G_CREEP_HELD, int);
+}
+
+/* A save or a mission loaded: the game has made the player's mode anew, at no speed, but its creep flag
+   and what the module remembers of the keys are left from before, so the first creep press would end a
+   creep that is not there. As if those keys were let go.
+   shortcut: a load is told by the mode's new address, which the allocator could reuse; if a creep press is
+   ever lost after a load, hook the call that makes the mode (0x1401a0a98). */
+static void new_player(void)
+{
+    if (creep_on || walk_held)
+        orig_creep(name_creep, cmd_up, 0);
+    creep_on = walk_held = 0;
+    forward_key = joy_forward = 0;
+}
+
+/* Creep on or off. The Walk key is the game's creep too (it halves the run), and creeping then has the
+   forward key walk, for half of that. */
+static char *set_creep(int on, int x)
+{
+    char *r;
+    creep_on = on;
+    r = orig_creep(name_creep, on || walk_held ? cmd_down : cmd_up, x);
+    if (SET(S_SPEED_TIERS) == 2)
+        retier();
+    return r;
+}
+
 static char *hook_creep(char *name, char *val, int x)
 {
-    BYTE *mode = AT(G_PLAYER_MODE, BYTE *);
-
+    (void)name;
     if (!pressed(val)) {
         if (keep_creep) {
             keep_creep = 0;
             return NULL;
         }
-        return orig_creep(name, val, x);
+        return set_creep(0, x);
     }
     keep_creep = 0;
-    if (SET(S_CREEP_TOGGLE) && mode) {
+    if (SET(S_CREEP_TOGGLE) && AT(G_PLAYER_MODE, BYTE *)) {
         keep_creep = 1;
-        if (mode[0x4c])
-            return orig_creep(name, cmd_up, x);
+        if (creeping())
+            return set_creep(0, x);
     }
-    return orig_creep(name, val, x);
+    return set_creep(1, x);
 }
 
 static char *hook_jump(char *name, char *val, int x)
@@ -968,37 +1067,67 @@ static char *zoom_command(char *name, char *val, int x)
     return NULL;
 }
 
-/* Thief 2 Speed Tiers: the forward key (+walkfast, forward 4, 11) walks (forward 2, 5.5), which also sets
-   the game's walk flag, so +runon doubles it and +creepon halves it. */
+/* Speed Tiers, Walk by Default (Thief 2): the forward key (+walkfast, forward 4, 11) walks (forward 2,
+   5.5), which also sets the game's walk flag, so +runon doubles it and +creepon halves it.
+   Run by Default: the forward key runs, +runon is the Walk key (see set_creep), and creeping makes
+   forward 4 a 2, so the creep key still gives 2.75. */
 static char *hook_forward(char *name, char *val, int x)
 {
     static char walk[] = "2";
-    return orig_forward(name, SET(S_SPEED_TIERS) && val && atof(val) == 4 ? walk : val, x);
+    int tiers = (int)SET(S_SPEED_TIERS);
+    forward_key = val ? atof(val) : 0;
+    return orig_forward(name, forward_key == 4 && (tiers == 1 || (tiers == 2 && creeping())) ? walk : val, x);
 }
 
 /* The stick gives speed -2 x its value (forward is < 0) and no walk flag, so neither the walk tier nor
-   Run reach it: Speed Tiers halves its forward instead, unless Run is held. */
+   Run reach it: Walk by Default halves its forward instead, unless Run is held, and Run by Default
+   halves it while creeping (the game halves it once more). */
 static char *hook_joyforward(char *name, char *val, int x)
 {
     static char half[32];
+    int tiers = (int)SET(S_SPEED_TIERS);
     joy_forward = val ? atof(val) : 0;
-    if (!SET(S_SPEED_TIERS) || run_held || !(joy_forward < 0))
+    if (!(joy_forward < 0) || !(tiers == 1 ? !run_held : tiers == 2 && creeping()))
         return orig_joyforward(name, val, x);
     snprintf(half, sizeof half, "%g", joy_forward / 2);
     return orig_joyforward(name, half, x);
 }
 
-/* Run pressed or let go: the stick's tier changes at once, not at its next move. */
-static char *hook_runon(char *name, char *val, int x)
+/* The tier changed: a held forward key (Run by Default; else the game does it) and the stick get their
+   new speed at once, not at the next press or move. */
+static void retier(void)
 {
     static char joy[] = "joyforward", last[32];
-    char *r;
-    run_held = pressed(val);
-    r = orig_runon(name, val, x);
+    if (SET(S_SPEED_TIERS) == 2 && forward_key == 4)
+        hook_forward(name_forward, cmd_fast, 0);
     if (SET(S_SPEED_TIERS) && joy_forward < 0) {
         snprintf(last, sizeof last, "%g", joy_forward);
         hook_joyforward(joy, last, 0);
     }
+}
+
+/* The Run / Walk key. The game has whichever of creep and run came first win while both are held: with
+   Walk by Default, Run wins (the creep is let go and pressed again behind it). */
+static char *hook_runon(char *name, char *val, int x)
+{
+    int down = pressed(val), over;
+    char *r;
+    run_held = down;
+    if (down && SET(S_SPEED_TIERS) == 2) {
+        walk_held = 1;
+        return set_creep(creep_on, x);
+    }
+    if (walk_held) {
+        walk_held = 0;
+        return set_creep(creep_on, x);
+    }
+    over = down && SET(S_SPEED_TIERS) == 1 && creeping();
+    if (over)
+        orig_creep(name_creep, cmd_up, x);
+    r = orig_runon(name, val, x);
+    if (over)
+        orig_creep(name_creep, cmd_down, x);
+    retier();
     return r;
 }
 
@@ -1028,18 +1157,179 @@ __attribute__((used)) int grab_blocked(int obj)
     return obj && obj == regrab_obj && now_ticks() < regrab_until;
 }
 
+/* ---- Key bindings ---- */
+
+/* The input binder, if its vtable is the one checked at install. Slots used: [12] runs a command line and
+   returns its text, [22] registers a command table, [27] and [28] set and get the context (1: in game),
+   [31] gives the first key a command is bound to. */
+static void **find_binder(void)
+{
+    void **binder = AT(G_BINDER, void **);
+    return binder && *binder == exe + sig_rva[SIG_BINDER_VTBL] ? binder : NULL;
+}
+
+__attribute__((format(printf, 2, 3))) static const char *binder_run(void **binder, const char *fmt, ...)
+{
+    char line[256];
+    va_list ap;
+    va_start(ap, fmt);
+    vsnprintf(line, sizeof line, fmt, ap);
+    va_end(ap);
+    line[sizeof line - 1] = 0;
+    return ((const char *(*)(void *, const char *))((void **)*binder)[12])(binder, line);
+}
+
+/* The command a key (as "k+ctrl") is bound to in the current context, or NULL. */
+static const char *key_command(void **binder, const char *key)
+{
+    const char *cmd = binder_run(binder, "bind %s", key);
+    return cmd && *cmd ? cmd : NULL;
+}
+
+static const struct {
+    const char *key, *cmd;
+} default_keys[] = {{"f", "+runon"}, {"g", "+mousefix_detach"}, {"t", "+mousefix_zoom"}};
+
+/* Default keys of the module's commands, free in the game's own bindings. They are what Reset Bind and
+   Reset All Binds give, and the first time the module runs (S_KEYS_SET) it binds each one whose command has no
+   key and whose key does nothing. That it ran is saved at once; the game writes user.bnd, with the keys,
+   when it quits or the options close. */
+static void set_default_keys(void **binder)
+{
+    void **vtbl = *binder;
+    int context = 1;
+
+    ((void (*)(void *, int *))vtbl[28])(binder, &context);
+    ((void (*)(void *, int, int))vtbl[27])(binder, 1, 1);
+    for (size_t i = 0; i < sizeof default_keys / sizeof *default_keys; i++) {
+        const char *key = default_keys[i].key, *cmd = default_keys[i].cmd, *used;
+        char has[64] = "";
+        binder_run(binder, "binddef %s %s", key, cmd);
+        if (SET(S_KEYS_SET))
+            continue;
+        ((void (*)(void *, const char *, char *, int))vtbl[31])(binder, cmd, has, sizeof has);
+        used = key_command(binder, key);
+        if (!has[0] && !used)
+            binder_run(binder, "bind %s %s", key, cmd);
+        log_line("default key %s for %s: %s%s\n", key, cmd, has[0] ? "has a key, " : used ? "taken by " : "bound",
+                 has[0] ? has : used ? used : "");
+    }
+    ((void (*)(void *, int, int))vtbl[27])(binder, context, 1);
+    if (!SET(S_KEYS_SET)) {
+        SET(S_KEYS_SET) = 1;
+        format_settings();
+        save_due = now_ticks() + idle_ticks / 2;
+    }
+}
+
+static char *binds_page; /* the Keyboard Bindings page as served, for its rows' labels */
+
+/* The label of the Keyboard Bindings row for cmd, less what is in brackets; cmd itself if none. The
+   module's own rows are not on the page without the dxgi.dll start, but user.bnd can have their keys. */
+static void action_label(const char *cmd, char *out, size_t size)
+{
+    const char *const texts[] = {binds_page ? binds_page : "", ZOOM_BIND};
+    char find[160];
+    const char *at, *tag, *end;
+
+    snprintf(find, sizeof find, "command=\"%s\"", cmd);
+    find[sizeof find - 1] = 0;
+    for (int i = 0; i < 2; i++) {
+        if (!(at = strstr(texts[i], find)))
+            continue;
+        for (tag = at; tag > texts[i] && *tag != '<'; tag--)
+            ;
+        if ((tag = strstr(tag, "label=\"")) && tag < at) {
+            tag += 7;
+            end = tag + strcspn(tag, "\"(");
+            while (end > tag && end[-1] == ' ')
+                end--;
+            snprintf(out, size, "%.*s", (int)(end - tag), tag);
+            return;
+        }
+    }
+    snprintf(out, size, "%s", cmd);
+}
+
+#define ROW_COMMAND sig_rva[SIG_ROW_COMMAND] /* std::string: a key binding row's command */
+#define ROW_LABEL sig_rva[SIG_ROW_LABEL]     /* std::string: its label, $name for a translated one */
+#define ROW_FILTER sig_rva[SIG_ROW_FILTER]   /* int: the keys it takes; 2: keyboard and mouse */
+
+static int bare_modifier(const char *key)
+{
+    return !strcmp(key, "ctrl") || !strcmp(key, "alt") || !strcmp(key, "shift");
+}
+
+/* From capture_tramp: whether the capture is to ignore key and wait on. The game gives a key to the new
+   action and silently takes it from the old one: here a key another action uses shows that action in
+   the row, and only a second press takes it. Another key or Escape works as usual. */
+__attribute__((used)) int capture_key(const char *key, unsigned *modifiers)
+{
+    static char asked[128], let_go[128]; /* the key asked about; and its modifiers not let go yet */
+    static double asked_in; /* the capture that was in, by its start time */
+    static LONGLONG asked_at;
+    BYTE *row = AT(G_BIND_ROW, BYTE *);
+    void **binder = find_binder();
+    const MsvcString *s;
+    MsvcString label, *row_label;
+    const char *cmd, *used;
+    char who[96], text[160], held[16], *mod;
+    int again;
+
+    if (!row || !binder || *(int *)(row + ROW_FILTER) != 2)
+        return 0;
+    if (asked_in != AT(G_BIND_STARTED, double))
+        asked[0] = let_go[0] = 0;
+    snprintf(held, sizeof held, "+%.8s", key);
+    mod = bare_modifier(key) ? strstr(let_go, held) : NULL;
+    if (!key[0] || mod) {
+        if (mod)
+            *mod = ' '; /* the modifier of the key asked about, let go: pressed anew, it is a key */
+        *modifiers = 0;
+        return 1;
+    }
+    s = (const MsvcString *)(row + ROW_COMMAND);
+    cmd = s->cap > 15 ? s->u.ptr : s->u.buf;
+    if (!(used = key_command(binder, key)) || !strcmp(used, cmd))
+        return 0;
+    again = !strcmp(asked, key);
+    if (again && now_ticks() - asked_at >= idle_ticks * CONFIRM_MS / 1000) {
+        log_line("key %s: from %s to %s\n", key, used, cmd);
+        return 0;
+    }
+    if (bare_modifier(key))
+        *modifiers = 0;
+    snprintf(let_go, sizeof let_go, "%s", key);
+    if (again)
+        return 1;
+    snprintf(asked, sizeof asked, "%s", key);
+    asked_in = AT(G_BIND_STARTED, double);
+    asked_at = now_ticks();
+    action_label(used, who, sizeof who);
+    snprintf(text, sizeof text, "%s uses this key: press it again to replace", who);
+    /* The row draws itself anew from its label; the capture's end draws all rows with their own. */
+    row_label = (MsvcString *)(row + ROW_LABEL);
+    label = *row_label;
+    *row_label = (MsvcString){.u.ptr = text, .size = strlen(text), .cap = sizeof text};
+    bind_redraw(row);
+    *row_label = label;
+    return 1;
+}
+
 /* Replaces the engine's call that sets up input (command tables, then user.bnd): registers the
    module's command first. The engine copies the command tables here, hooked ones included. */
 __attribute__((used)) void hook_setup_input(void)
 {
-    void **binder = AT(G_BINDER, void **);
+    void **binder = find_binder();
 
     commands_set_up = 1;
-    if (binder && *binder == exe + sig_rva[SIG_BINDER_VTBL])
+    if (binder)
         ((void (*)(void *, void *))((void **)*binder)[22])(binder, mod_cmds);
     else
         log_line("input binder not found: no +mousefix_zoom and +mousefix_detach commands\n");
     setup_input();
+    if (binder)
+        set_default_keys(binder);
 }
 
 /* Replaces the bow zoom update, which a bow attack calls each frame (active: drawing or held; pull:
@@ -1089,15 +1379,14 @@ __attribute__((used)) void bow_zoom(int active, float pull)
     cam[1] = z;
 }
 
-/* Each frame, from the mouse poll (menus included). */
 /* What the toggles hold now, for the HUD script's Toggle Indicators (mousefix_toggle_state, bits):
    1 creep, 2 lean left, 4 lean right, 8 lean forward, 16 block, 32 bow aim. */
 static void tell_toggles(const BYTE *mode)
 {
     static int told = -1;
     int lean = lean_held >= 0 && mode && mode[0x4e] ? lean_held : -1;
-    int s = (SET(S_CREEP_TOGGLE) && mode && mode[0x4c]) | (lean >= 0 ? 2 << lean : 0) | block_latched << 4 |
-            aim_latched << 5;
+    int creep = SET(S_CREEP_TOGGLE) && mode && mode[0x4c] && !mode[0x4d] && creeping();
+    int s = creep | (lean >= 0 ? 2 << lean : 0) | block_latched << 4 | aim_latched << 5;
 
     if (scripts_told && s != told) {
         config_set("mousefix_toggle_state", 1, s);
@@ -1122,9 +1411,11 @@ static void tell_bow(void)
         config_set("mousefix_bow_draw_state", 1, told_state = state);
 }
 
+/* Each frame, from the mouse poll (menus included). */
 static void options_frame(void)
 {
     static int airborne;
+    static const BYTE *known_mode;
     BYTE *mode;
     int player;
 
@@ -1134,6 +1425,10 @@ static void options_frame(void)
         release_block(); /* the sword went away blocking: no block waits for its return */
     mode = AT(G_PLAYER_MODE, BYTE *);
     player = AT(G_PLAYER, int);
+    if (mode && player && mode != known_mode) {
+        known_mode = mode;
+        new_player();
+    }
     tell_toggles(mode);
     tell_bow();
     if (!SET(S_BHOP) || !jump_key || !mode || !player) {
@@ -1300,7 +1595,7 @@ static int edit_menu(MenuFile *f)
     struct {
         size_t pos, len;
         const char *text;
-    } cut[2 * MENU_ROWS + 4], t;
+    } cut[2 * MENU_ROWS + 5], t;
     size_t n = 0, out_len = (size_t)f->len, len = (size_t)f->len;
     const char *slider, *box, *head = NULL, *at;
     char *out, *o, bow_row[1024], value[16];
@@ -1325,6 +1620,8 @@ static int edit_menu(MenuFile *f)
     if (!options_status && commands_set_up && (at = find_text(f->data, len, ZOOM_BIND_BEFORE)) &&
         CUT(at - f->data, 0, ZOOM_BIND))
         rows++;
+    if ((at = find_text(f->data, len, BINDS_AFTER)) && CUT(at - f->data + strlen(BINDS_AFTER), 0, BINDS_STYLE))
+        rows++;
     if (!n || (need_head && (!(head = find_text(f->data, len, "</head>")) || !CUT(head - f->data, 0, menu_head))))
         return 0;
 #undef CUT
@@ -1342,6 +1639,8 @@ static int edit_menu(MenuFile *f)
         if (i < n)
             o += strlen(strcpy(o, cut[i].text)), at = end + cut[i].len;
     }
+    if (find_text(out, out_len, ZOOM_BIND_BEFORE))
+        free(binds_page), binds_page = _strdup(out);
     return serve(f, out, out_len) ? rows : 0;
 }
 
@@ -1428,14 +1727,14 @@ static Text page_start(const char *script)
 static char *mod_page(void)
 {
     static const char *const speeds[] = {"Off", "Horizontal", "3D"};
-    static const char *const zoom_sens[] = {"Off", "Focal Length (0% MDH)"};
+    static const char *const zoom_sens[] = {"Off", "Focal (0% MDH)"};
+    static const char *const tiers[] = {"Off", "Walk by Default", "Run by Default"};
     static const char *const loot[] = {"Off", "Found / Total", "Found", "Remaining"};
     static const char *const corners[] = {"Default", "Top Left", "Top Right", "Bottom Left", "Bottom Right"};
     Text t = page_start("");
 
     if (!commands_set_up)
-        add(&t, "<options_header>Toggles, Block Cancels Bow, Thief 2 Speed Tiers, the zoom and detach keys and "
-                "Auto Bunny Hop need the mod's dxgi.dll in the game folder</options_header>\n");
+        add(&t, "<options_header>Some of these need the mod's dxgi.dll (see README)</options_header>\n");
     add(&t, "<options_header>Bow</options_header>\n");
     add_check(&t, S_BOW_AIM_TOGGLE, "Bow Aim Toggle");
     add_check(&t, S_BLOCK_CANCELS_BOW, "Block Cancels Bow");
@@ -1450,7 +1749,7 @@ static char *mod_page(void)
     add_check(&t, S_CREEP_TOGGLE, "Creep Toggle");
     add_check(&t, S_BHOP, "Auto Bunny Hop");
     add_check(&t, S_BHOP_MANTLE, "Mantle While Hopping");
-    add_check(&t, S_SPEED_TIERS, "Thief 2 Speed Tiers");
+    add_choice(&t, S_SPEED_TIERS, "Thief 2 Speed Tiers", tiers);
     add(&t, "<options_header>HUD</options_header>\n"
             "<options_link onclick=\"kex.push_menu('" CROSSHAIR_PAGE "')\">Crosshair</options_link>\n");
     add_choice(&t, S_SPEED, "Speed", speeds);
@@ -1459,6 +1758,9 @@ static char *mod_page(void)
     add_check(&t, S_GHOST, "Ghost / Alert");
     add_choice(&t, S_HUD_POS, "HUD Position", corners);
     add_slider(&t, S_HUD_SCALE, "HUD Scale (%)", 25);
+    add(&t, "<options_header>Startup (from the next launch on)</options_header>\n");
+    add_check(&t, S_SKIP_LOGOS, "Skip Intro Logos");
+    add_check(&t, S_SKIP_INTRO, "Skip Intro Movie");
     add(&t, "<options_header>Reset (keeps the sensitivities and FOV)</options_header>\n"
             "<options_link onclick=\"mousefix.reset(element)\">Reset Mod Settings to Defaults</options_link>\n"
             "</body>\n</rml>\n");
@@ -1605,8 +1907,6 @@ static int write_cfg(void)
     return ok && MoveFileExW(tmp, cfg_path, MOVEFILE_REPLACE_EXISTING);
 }
 
-static volatile LONGLONG save_due; /* QPC time to write thief_mousefix.cfg (a setting changed), 0 if none */
-
 /* Each frame, from the mouse poll (menus included): writes thief_mousefix.cfg 0.5 s after the last
    change, so a dragged slider is one write, and leaving the menu by any way loses nothing. A quit
    sooner than that writes it in hook_sdl_quit, or failing that in DllMain. */
@@ -1649,6 +1949,10 @@ static void apply_setting(int i, double v)
         aim_latched = 0;
         orig_use(name_use, cmd_up, 0); /* the release the toggle kept */
     }
+    if (i == S_CREEP_TOGGLE && !v && creep_on)
+        set_creep(0, 0);
+    if (i == S_LEAN_TOGGLE && !v && lean_held >= 0)
+        release_lean();
     tell_script(i);
     log_line("%s %g\n", settings[i].key, v);
     format_settings(); /* before save_due: DllMain may write it any time after */
@@ -1666,7 +1970,7 @@ static void menu_setting(const char *text)
 
     if (!strcmp(text, "reset=1")) {
         for (i = 0; i < S_COUNT; i++)
-            if (i != S_BOW_AIM)
+            if (i != S_BOW_AIM && i != S_KEYS_SET)
                 apply_setting(i, defaults[i]);
         log_line("Mod Settings reset to defaults\n");
         format_settings();
@@ -1786,9 +2090,23 @@ static const char *patch_site(BYTE *site, size_t len, BYTE op, BYTE *thunk, void
     return NULL;
 }
 
+/* Writes n bytes of code at site. */
+static const char *poke(BYTE *site, const char *code, size_t n)
+{
+    DWORD old;
+
+    if (!VirtualProtect(site, n, PAGE_EXECUTE_READWRITE, &old))
+        return win_error("VirtualProtect failed");
+    memcpy(site, code, n);
+    VirtualProtect(site, n, old, &old);
+    FlushInstructionCache(GetCurrentProcess(), site, n);
+    return NULL;
+}
+
 /* ---- Finding the game ---- */
 
 #define SIG_MAX 400 /* bytes in the longest signature */
+#define MAX_FIELD 0x1000 /* a field's offset is below this */
 
 static int parse_sig(const char *text, BYTE *bytes, BYTE *fixed)
 {
@@ -1928,11 +2246,18 @@ static int resolve(BYTE *base, int from, int to)
             sig_rva[i] = (DWORD)(sig_at[i] - base);
         } else if (ok) {
             BYTE *insn = sig_at[i] + g->at;
-            sig_rva[i] = (DWORD)(insn + g->len + *(INT32 *)(insn + g->disp) - base);
-            ok = i == SIG_SETUP_INPUT_CALL ? in_code(base, sig_rva[i]) : in_data(base, sig_rva[i]);
-            if (!ok)
-                log_line("signature %s: RVA 0x%lx is not in a %s section\n", g->name, sig_rva[i],
-                         i == SIG_SETUP_INPUT_CALL ? "code" : "data");
+            if (g->len <= 4) {
+                INT32 off = g->len == 1 ? *(INT8 *)(insn + g->disp) : *(INT32 *)(insn + g->disp);
+                sig_rva[i] = (DWORD)off;
+                if (!(ok = off > -MAX_FIELD && off < MAX_FIELD))
+                    log_line("signature %s: offset %ld is not that of a field\n", g->name, (long)off);
+            } else {
+                int code = i == SIG_SETUP_INPUT_CALL || i == SIG_CAPTURE_FILTER;
+                sig_rva[i] = (DWORD)(insn + g->len + *(INT32 *)(insn + g->disp) - base);
+                if (!(ok = code ? in_code(base, sig_rva[i]) : in_data(base, sig_rva[i])))
+                    log_line("signature %s: RVA 0x%lx is not in a %s section\n", g->name, sig_rva[i],
+                             code ? "code" : "data");
+            }
         } else {
             log_line("signature %s: %d matches, expected 1\n", g->name, count[i]);
         }
@@ -1972,6 +2297,10 @@ static const struct {
     {SIG_MAIN_CMDS, "joyforward", SIG_CMD_JOYFORWARD, hook_joyforward, &orig_joyforward},
     {SIG_MAIN_CMDS, "runon", SIG_CMD_RUNON, hook_runon, &orig_runon},
 };
+/* In the signatures' code: the binder's filter call, the jumps past the -skipmovies checks. */
+#define CAPTURE_SITE 0x1e  /* call rax; test eax, eax; je: 10 bytes */
+#define CAPTURE_KEEP_AT 7  /* past an or with the modifier of a key pressed */
+#define MOVIE_JUMP 0x16    /* logos: je to their queue (2 bytes); intro: jne past it */
 #define OPTION_CMDS (sizeof option_cmds / sizeof *option_cmds)
 
 /* The handler slot of a command table entry, or NULL. */
@@ -1983,7 +2312,18 @@ static CmdFn *command_slot(BYTE *table, const char *name)
     return NULL;
 }
 
-/* The gameplay options; NULL if active, else why not (the mouse patches do not depend on them). Three
+/* Skip Intro Logos and Skip Intro Movie. A video that still plays is no reason to turn the rest off. */
+static void skip_movies(void)
+{
+    const char *why;
+
+    if (SET(S_SKIP_LOGOS) && (why = poke(sig_at[SIG_SKIP_LOGOS] + MOVIE_JUMP, "\x90\x90", 2)))
+        log_line("startup logos not skipped: %s\n", why);
+    if (SET(S_SKIP_INTRO) && (why = poke(sig_at[SIG_SKIP_INTRO] + MOVIE_JUMP, "\xeb", 1)))
+        log_line("intro movie not skipped: %s\n", why);
+}
+
+/* The gameplay options; NULL if active, else why not (the mouse patches do not depend on them). Four
    thunks go at thunks. */
 static const char *install_options(BYTE *base, BYTE *thunks)
 {
@@ -1998,11 +2338,13 @@ static const char *install_options(BYTE *base, BYTE *thunks)
         return "game code not found (game updated?), gameplay options off";
     binder_vtbl = (BYTE **)(base + sig_rva[SIG_BINDER_VTBL]);
     bow_vtbl = find_pointers(base, 7, sig_at[SIG_BOW_EQUIPPED], 10, sig_at[SIG_BOW_ABORT], &n);
-    if (binder_vtbl[22] != sig_at[SIG_BINDER_ADD] || !bow_vtbl ||
+    if (binder_vtbl[22] != sig_at[SIG_BINDER_ADD] || binder_vtbl[31] != sig_at[SIG_BINDER_FIRST] || !bow_vtbl ||
         base + sig_rva[SIG_SETUP_INPUT_CALL] != sig_at[SIG_MAIN_CMDS] || !flags_ok())
-        log_line("vtables: binder [22] RVA 0x%llx, expected 0x%lx; %d Bow vtables; input setup at RVA 0x%lx, "
-                 "expected 0x%llx; climb flag at +0x%llx in the climb state, input lock in forward: %d\n",
-                 (long long)(binder_vtbl[22] - base), sig_rva[SIG_BINDER_ADD], n, sig_rva[SIG_SETUP_INPUT_CALL],
+        log_line("vtables: binder [22] RVA 0x%llx, expected 0x%lx; binder [31] RVA 0x%llx, expected 0x%lx; "
+                 "%d Bow vtables; input setup at RVA 0x%lx, expected 0x%llx; climb flag at +0x%llx in the "
+                 "climb state, input lock in forward: %d\n",
+                 (long long)(binder_vtbl[22] - base), sig_rva[SIG_BINDER_ADD],
+                 (long long)(binder_vtbl[31] - base), sig_rva[SIG_BINDER_FIRST], n, sig_rva[SIG_SETUP_INPUT_CALL],
                  (long long)(sig_at[SIG_MAIN_CMDS] - base), (long long)(sig_at[SIG_CLIMBING] - sig_at[SIG_CLIMB_STATE]),
                  sig_at[SIG_INPUT_LOCK] == sig_at[SIG_CMD_FORWARD]),
             differ = 1;
@@ -2030,6 +2372,12 @@ static const char *install_options(BYTE *base, BYTE *thunks)
     strcpy((char *)mod_cmds[1] + 0x20, "0");
     memcpy(mod_cmds[1] + 0x68, &(CmdFn){detach_command}, sizeof(CmdFn));
     grab_resume = sig_at[SIG_CLIMB_GRAB] + 6;
+    bind_redraw = (void (*)(void *))sig_at[SIG_BIND_REDRAW];
+    capture_bind = sig_at[SIG_CAPTURE_FILTER] + CAPTURE_SITE + 10;
+    capture_end = base + sig_rva[SIG_CAPTURE_FILTER];
+    capture_keep = sig_at[SIG_CAPTURE_KEEP] + CAPTURE_KEEP_AT;
+    capture_name = (int)sig_rva[SIG_CAPTURE_NAME];
+    capture_mods = (int)sig_rva[SIG_CAPTURE_MODS];
     for (size_t i = 0; i < OPTION_CMDS; i++) {
         if (!VirtualProtect(slots[i], sizeof *slots[i], PAGE_READWRITE, &old))
             return win_error("VirtualProtect failed on a command table, gameplay options off");
@@ -2039,8 +2387,10 @@ static const char *install_options(BYTE *base, BYTE *thunks)
     }
     if ((why = patch_site(sig_at[SIG_SETUP_INPUT_CALL], 5, 0xe8, thunks, (void *)hook_setup_input)) ||
         (why = patch_site(sig_at[SIG_BOW_ZOOM_FN], 7, 0xe9, thunks + 16, (void *)bow_zoom)) ||
-        (why = patch_site(sig_at[SIG_CLIMB_GRAB], 6, 0xe9, thunks + 32, (void *)grab_tramp)))
+        (why = patch_site(sig_at[SIG_CLIMB_GRAB], 6, 0xe9, thunks + 32, (void *)grab_tramp)) ||
+        (why = patch_site(sig_at[SIG_CAPTURE_FILTER] + CAPTURE_SITE, 10, 0xe9, thunks + 48, (void *)capture_tramp)))
         return why;
+    skip_movies();
     return NULL;
 }
 
@@ -2319,8 +2669,8 @@ __declspec(dllexport) BOOL ScriptModuleInit(const char *name, void *script_man, 
         tell_scripts();
     if (!logged && !options_status && !commands_set_up)
         log_line("gameplay options: the module started after the game set up input (no dxgi.dll start), "
-                 "so the toggles, Block Cancels Bow, Thief 2 Speed Tiers, the zoom and detach keys and Auto "
-                 "Bunny Hop are off\n");
+                 "so the toggles, Block Cancels Bow, Thief 2 Speed Tiers, the zoom, detach and run keys and "
+                 "Auto Bunny Hop are off, and the startup videos were not skipped\n");
     if (!logged && mprintf)
         mprintf(0xa, "thief_mousefix %s: %s\n", MOUSEFIX_VERSION, status);
     logged = 1;

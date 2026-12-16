@@ -1,4 +1,4 @@
-# Thief Remastered QoL (thief_mousefix 3.6)
+# Thief Remastered QoL (thief_mousefix 3.7)
 
 Exact 1:1 mouse turning, an Overwatch-style Field of View and a set of quality-of-life options for
 **Thief: The Dark Project Remastered** (Steam, app 4200960), on Windows and on Linux with Proton.
@@ -26,7 +26,7 @@ This repository holds only the mod's own source code and assets. It contains no 
   - Bow Aim Toggle: a click draws the bow, the next click shoots.
   - Bow Zoom Delay and Bow Zoom Maximum set the automatic zoom.
   - A **Bow Zoom (thief_mousefix)** key zooms while held. Its console command is `+mousefix_zoom`.
-  - Bow Zoom Sens Scaling, **Focal Length (0% MDH)**: while zoomed, turning slows by the zoom
+  - Bow Zoom Sens Scaling, **Focal (0% MDH)**, by focal length: while zoomed, turning slows by the zoom
     factor, so a 3x zoom turns a third as far per count.
   - Bow Draw Indicator (Crosshair page): a bar under the crosshair fills as the bow draws. It is
     grey until a release would shoot, then white, and green fully drawn. The page preview does not
@@ -39,11 +39,18 @@ This repository holds only the mod's own source code and assets. It contains no 
 - **Rope/Ladder Safe Detach.** A **Rope/Ladder Safe Detach (thief_mousefix)** key
   (`+mousefix_detach`) lets go of a rope or ladder without the push-off of a jump. No rope or
   ladder can grab you again for 0.4 seconds.
-- **Thief 2 Speed Tiers.** Forward walks at half the stock speed, as in Thief 2. Hold the **Run
-  (thief_mousefix: Thief 2 Speed Tiers)** key (`+runon`) to move at the stock speed, and creep
-  (held or with Creep Toggle) for a quarter of it. A gamepad stick gets the same: pushed fully
-  forward it walks, and with the Run key held it moves at the stock speed. Back and sideways stay at the
-  stock speed. With Speed Tiers off, Run does nothing.
+- **Thief 2 Speed Tiers.** Three forward speeds, with the **Run / Walk (thief_mousefix: Speed
+  Tiers)** key (`+runon`) and the creep key (held or with Creep Toggle):
+
+  | Speed Tiers | Forward | Run / Walk key held | Creep |
+  |---|---|---|---|
+  | Off (stock) | 11 | 11 | 5.5 |
+  | Walk by Default (Thief 2) | 5.5 | 11 | 2.75 |
+  | Run by Default (Thief 1 speed) | 11 | 5.5 | 2.75 |
+
+  - A gamepad stick pushed fully forward gets the same speeds.
+  - With Walk by Default, back and sideways stay at the stock speed, as in Thief 2, and Run wins
+    over creep. With Run by Default, the Run / Walk and creep keys halve them.
 - **Auto Bunny Hop.** Hold jump to hop the moment you land. Mantle While Hopping controls whether
   hops grab ledges.
 - **Custom crosshair with a live preview.**
@@ -51,6 +58,19 @@ This repository holds only the mod's own source code and assets. It contains no 
   - Settings: Length, Center Gap, Thickness, Dot Size, Outline, Opacity, 8 colors.
   - On what can be used it can change color and expand.
   - The preview on the Crosshair page updates as you change a value.
+- **Straight to the main menu.** Skip Intro Logos and Skip Intro Movie (both on by default) skip the
+  company logos (Atari, Nightdive, KEX) and the intro when the game starts. The Eidos Montréal and
+  Looking Glass logos are part of the intro movie itself, so with only the logos skipped they still
+  show. **Intro** in the main menu still plays the movie, and mission briefings and cutscenes are
+  not touched. A change counts from the next launch on.
+- **Key conflict warning.** The stock game silently takes a key from the action that had it. Now
+  the row says "Move Forward uses this key: press it again to replace". The same key again
+  replaces, another key or Esc does not. Actions with no key show an empty key. Gamepad
+  bindings work as before.
+- **Key bindings no longer reset the mouse.** In the stock game a click on **Reset Bind**, **Clear
+  Bind** or **Binding** at the bottom of the Keyboard Bindings page resets the Controls page instead:
+  Mouse Sensitivity to 3, Vertical Scale to 1, Invert off. With the mod these hints take no
+  clicks. The keys they name (Backspace, Delete, Enter) work as before.
 - **HUD readouts.**
   - Speed (horizontal or 3D).
   - Toggle indicators: CREEP, LEAN L/R/F, BLOCK, BOW AIM.
@@ -74,8 +94,12 @@ Everything is set in **Options > Controls > Mod Settings**. The crosshair is on 
 **Crosshair** page, opened from there. **Reset Mod Settings to Defaults** sets every value on both
 pages back to its default. It keeps Mouse Sensitivity, Bow Aim Sensitivity and Field of View.
 
-The Bow Zoom, Safe Detach and Run keys are in **Options > Controls > Keyboard Bindings**, above Use
-Item. They have no default key.
+The Bow Zoom (T), Safe Detach (G) and Run / Walk (F) keys are in **Options > Controls > Keyboard
+Bindings**, above Use Item. The mod binds these defaults once, at its first start, and only if the
+action has no key yet and the key is free. After that they are yours: cleared keys stay cleared.
+Reset Bind and Reset All Binds bring them back. The mod notes in `thief_mousefix.cfg` at once that it
+set them, while the game writes the keys to `user.bnd` when you quit or close the options. If the
+game was killed in between and the keys are missing, use Reset Bind on them.
 
 ## Sensitivity conversion
 
@@ -102,7 +126,7 @@ and horizontal turning match.
 3. If the folder already has a `dxgi.dll` from ReShade or Luma, rename it to `dxgi_reshade.dll`
    first. The mod then chains to it (see [dxgi chaining](#dxgi-chaining-thief_mousefixini)).
 4. Start the game. In **Extras > Mods**, tick **thief_mousefix**, then **Apply**.
-5. Check `thief_mousefix.log` in the game folder: it should say `thief_mousefix 3.6: active`.
+5. Check `thief_mousefix.log` in the game folder: it should say `thief_mousefix 3.7: active`.
 
 ### Linux (Proton)
 
@@ -110,8 +134,14 @@ Same steps. No launch options are needed: Proton's default DXVK loads the game f
 `dxgi.dll` first.
 
 With `PROTON_USE_WINED3D=1`, or with another mod's `dxgi.dll` in its place, the mod starts at the
-first mission load instead. In that case the main menu shows the stock options until then. Set
-values from the pause menu (Esc > Options).
+first mission load instead. The main menu then shows the stock options until the first mission. Set
+values from the pause menu (Esc > Options). These need the `dxgi.dll` start and do not work:
+
+- the toggles and Block Cancels Bow
+- Speed Tiers and Auto Bunny Hop
+- the Bow Zoom, Safe Detach and Run / Walk keys
+- Skip Intro Logos and Skip Intro Movie. Press Esc to skip each video, or use the game's own
+  launch option `-skipmovies`, which skips both.
 
 ### Uninstall
 
@@ -125,6 +155,12 @@ values from the pause menu (Esc > Options).
    - `mods/thief_mousefix.kpf`
 3. If you renamed another mod's `dxgi_reshade.dll`, rename it back to `dxgi.dll`.
 
+The game keeps the mod's keys in its own `user.bnd` (in the saved games folder, see
+[Reporting problems](#reporting-problems)): lines such as `bind f +runon`, `bind g +mousefix_detach`
+and `bind t +mousefix_zoom`. Without the mod, G and T do nothing and F is the game's own `runon`, which
+changes nothing while you already run.
+To free the keys, bind them to something else in the game or delete those lines while it is closed.
+
 ## Configuration files
 
 ### `thief_mousefix.cfg`
@@ -133,7 +169,7 @@ This file is written by the menu, in the game folder: one `key value` pair per l
 Bow Aim Sensitivity and every Mod Settings and Crosshair value.
 
 Changes are saved half a second after the last one, or when the game quits. A missing or unknown
-key falls back to its default.
+key falls back to its default. `default_keys_set 1` means the mod's default keys were set once.
 
 ### dxgi chaining: `thief_mousefix.ini`
 
@@ -170,14 +206,18 @@ This builds:
 - `thief_mousefix-windows-x86_64.dll`: the mod.
 - `dxgi.dll`: the loader. It has no C runtime.
 - `thief_mousefix.kpf`: the mod package with the HUD script and crosshair bitmaps.
-- The release archives `thief_mousefix.zip` and `thief_mousefix-src.zip`.
+- The release archives `release/thief_mousefix.zip` and `release/thief_mousefix-src.zip`. Other files
+  in `release/` are not touched.
+
+It stops if the version in `mousefix.c`, `mod/modinfo.json` and this file is not the same.
 
 ### Tests
 
 `test/mftest.c` checks the mod against a fake game image. It covers the menu edits, both settings
 pages, the settings file with defaults, reset and a 3.5 file, the turn scale, bow zoom and its
 sensitivity scaling, the bow draw state, the command hooks (toggles, speed tiers on keys and the
-stick, safe detach) and the bunny hop.
+stick, safe detach, a load with keys held), the bunny hop, the input set-up, the default keys, the key
+conflict warning and the startup video skips.
 
 `test/hud_test.nut` checks the HUD script without the game: the loot count, the ghost / alert
 filter, and the layout (the speed readout clear of the bow bar, corners, HUD Scale). It needs the
@@ -188,8 +228,16 @@ Squirrel 3 interpreter `sq`. That is optional: `build.sh` runs the test when `sq
 sq test/hud_test.nut
 ```
 
-It needs two stock menu pages from the game's `base.kpf`. They are not in this repository. Run the
-tests in an empty folder:
+`mftest.c` needs Wine and two stock menu pages from the game's `base.kpf`. They are not in this
+repository. `build.sh` runs `mftest.c` and then `page_keys.lua` by itself when it finds the pages in
+`test/` (git ignores them there) or in `MENU_RML`, and skips both otherwise. `GAME_EXE` adds the
+signature check:
+
+```bash
+MENU_RML=/path/to/pages GAME_EXE="/path/to/Thief1Remastered.exe" ./build.sh
+```
+
+To run them by hand, use an empty folder:
 
 ```bash
 unzip -j "<game folder>/base.kpf" menu/options_controls.rml menu/options_kbmbinds.rml
@@ -208,8 +256,8 @@ lua <repo>/test/page_keys.lua
 ```
 
 `page_keys.lua` checks the menu Lua: the key wrapper, the crosshair preview, and that the
-Crosshair page has its Bow Draw Indicator row and headers short enough for one line. It runs on Lua 5.1
-to 5.4 and LuaJIT.
+Crosshair page has its Bow Draw Indicator row and all headers fit on one line. It runs on Lua 5.1 to
+5.4 and LuaJIT.
 
 A fifth `mftest.exe` argument, the path to your `Thief1Remastered.exe`, also checks every
 signature against the real game:

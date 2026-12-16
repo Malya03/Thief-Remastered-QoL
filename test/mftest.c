@@ -1,7 +1,8 @@
 /* SPDX-License-Identifier: MPL-2.0 */
 /* Self-check of thief_mousefix: menu edits, Mod Settings page, settings file, turn scale, bow zoom and
    its sensitivity scaling, the bow draw state, command hooks (toggles, bow cancel, speed tiers, safe
-   detach) and the bunny hop, against a fake game image.
+   detach, a load), the bunny hop, the input set-up, default keys, the key conflict warning and the
+   startup video skips, against a fake game image. build.sh runs it where it can.
    Build: x86_64-w64-mingw32-gcc -I.. -o mftest.exe mftest.c
    Run in an empty folder, with the stock pages from the game's base.kpf (menu/options_controls.rml,
    menu/options_kbmbinds.rml): wine mftest.exe options_controls.rml out.rml options_kbmbinds.rml
@@ -50,7 +51,7 @@ static char *fake_creep(char *n, char *v, int x)
 {
     (void)n, (void)x;
     rec("creep", v);
-    mode[0x4c] = atof(v) != 0;
+    mode[0x4c] = AT(G_CREEP_HELD, int) = atof(v) != 0;
     return NULL;
 }
 static char *fake_forward(char *n, char *v, int x) { (void)n, (void)x; rec("fwd", v); return NULL; }
@@ -69,6 +70,41 @@ static char *call(CmdFn hook, const char *val)
     strcpy(v, val);
     return hook(n, v, 0);
 }
+/* An input binder: a few keys (bound), and the bind, binddef and first key calls the module makes. */
+static struct { char key[16], cmd[32], def[32]; } bound[8];
+static int bound_index(const char *key)
+{
+    for (int i = 0; i < 8; i++)
+        if (!bound[i].key[0] || !strcmp(bound[i].key, key))
+            return strcpy(bound[i].key, key), i;
+    assert(0);
+    return 0;
+}
+static const char *fake_run(void *b, const char *line)
+{
+    char key[16], cmd[32];
+    (void)b;
+    if (sscanf(line, "binddef %15s %31s", key, cmd) == 2)
+        strcpy(bound[bound_index(key)].def, cmd);
+    else if (sscanf(line, "bind %15s %31s", key, cmd) == 2)
+        strcpy(bound[bound_index(key)].cmd, cmd);
+    else
+        return assert(sscanf(line, "bind %15s", key) == 1), bound[bound_index(key)].cmd;
+    return NULL;
+}
+static void fake_first_key(void *b, const char *cmd, char *out, int n)
+{
+    (void)b;
+    *out = 0;
+    for (int i = 0; i < 8; i++)
+        if (!strcmp(bound[i].cmd, cmd))
+            snprintf(out, n, "%s", bound[i].key);
+}
+static int context = 0;
+static void fake_context_set(void *b, int c, int x) { (void)b, (void)x; context = c; }
+static void fake_context_get(void *b, int *c) { (void)b; *c = context; }
+static char shown[160]; /* the label a key binding row was drawn with */
+static void fake_redraw(void *row) { strcpy(shown, ((MsvcString *)((BYTE *)row + ROW_LABEL))->u.ptr); }
 static int fake_equipped(void *s) { (void)s; return equipped; }
 static int fake_abort(void *s) { (void)s; abort_calls++; AT(G_BOW_ATTACK, int) = 0; return 1; }
 static int fake_on_ground(int obj) { assert(obj == 5); return ground; }
@@ -89,6 +125,13 @@ static char *read_file(const char *path, long *n)
     assert(fread(data, 1, *n, in) == (size_t)*n);
     fclose(in);
     return data;
+}
+
+static LONGLONG qpc_second(void)
+{
+    LARGE_INTEGER f;
+    QueryPerformanceFrequency(&f);
+    return f.QuadPart;
 }
 
 static int edit(const char *path, const char *out_path)
@@ -135,6 +178,29 @@ static void relocate(BYTE *base)
     }
 }
 
+/* Skip Intro Logos and Skip Intro Movie, at the code (or a copy of it) that checks for -skipmovies. */
+static void check_skips(BYTE *logos, BYTE *intro)
+{
+    BYTE *nowhere = NULL; /* not mapped: VirtualProtect fails there */
+
+    sig_at[SIG_SKIP_LOGOS] = logos, sig_at[SIG_SKIP_INTRO] = intro;
+    SET(S_SKIP_LOGOS) = SET(S_SKIP_INTRO) = 0;
+    skip_movies();
+    assert(!memcmp(logos + MOVIE_JUMP, "\x74\x12", 2) && !memcmp(intro + MOVIE_JUMP, "\x75\x0c", 2));
+    SET(S_SKIP_INTRO) = 1;
+    skip_movies();
+    assert(!memcmp(logos + MOVIE_JUMP, "\x74\x12", 2) && !memcmp(intro + MOVIE_JUMP, "\xeb\x0c", 2));
+    SET(S_SKIP_LOGOS) = 1;
+    sig_at[SIG_SKIP_INTRO] = nowhere; /* one that fails is logged and stops nothing */
+    skip_movies();
+    assert(!memcmp(logos + MOVIE_JUMP, "\x90\x90", 2));
+    sig_at[SIG_SKIP_INTRO] = intro;
+}
+
+static int order, added_at, set_up_at; /* hook_setup_input's calls, in order */
+static void fake_add(void *b, void *table) { (void)b; assert(table == mod_cmds); added_at = ++order; }
+static void fake_setup_input(void) { set_up_at = ++order; fake_run(NULL, "bind g +use_item"); } /* user.bnd */
+
 int main(int argc, char **argv)
 {
     int o[2], rows;
@@ -170,13 +236,23 @@ int main(int argc, char **argv)
         assert(bow_pull_ok(base) && base + sig_rva[SIG_SETUP_INPUT_CALL] == sig_at[SIG_MAIN_CMDS] && flags_ok());
         assert(*(const double *)(base + sig_rva[SIG_FOV]) == 1.0);
         assert(((BYTE **)(base + sig_rva[SIG_BINDER_VTBL]))[22] == sig_at[SIG_BINDER_ADD]);
+        assert(((BYTE **)(base + sig_rva[SIG_BINDER_VTBL]))[31] == sig_at[SIG_BINDER_FIRST]);
+        assert(!memcmp(sig_at[SIG_SKIP_LOGOS] + MOVIE_JUMP, "\x74\x12", 2) && /* je, jne: what the pokes replace */
+               !memcmp(sig_at[SIG_SKIP_INTRO] + MOVIE_JUMP, "\x75\x0c", 2) &&
+               !memcmp(sig_at[SIG_CAPTURE_FILTER] + CAPTURE_SITE, "\xff\xd0\x85\xc0\x0f\x84", 6));
         assert(((void **)(base + sig_rva[SIG_RML_VTBL]))[1] == sig_at[SIG_RML_OPEN] &&
                ((void **)(base + sig_rva[SIG_RML_VTBL]))[2] == sig_at[SIG_RML_CLOSE]);
         for (size_t i = 0; i < OPTION_CMDS; i++) {
             CmdFn *slot = command_slot(base + sig_rva[option_cmds[i].table], option_cmds[i].name);
             assert(slot && (BYTE *)*slot == sig_at[option_cmds[i].handler]);
         }
+        /* The startup video skips on the game's own code: each flag patches its own jump only. */
+        check_skips(sig_at[SIG_SKIP_LOGOS], sig_at[SIG_SKIP_INTRO]);
         puts("signatures: all match build 27330325");
+    }
+    {
+        static BYTE logos[0x18] = {[MOVIE_JUMP] = 0x74, 0x12}, intro[0x18] = {[MOVIE_JUMP] = 0x75, 0x0c};
+        check_skips(logos, intro);
     }
     for (int i = 0; i < SIG_COUNT; i++)
         sig_rva[i] = signatures[i].known;
@@ -191,9 +267,22 @@ int main(int argc, char **argv)
     printf("controls rows edited: %d\n", rows);
     assert(rows == 3);
     commands_set_up = 0;
-    assert(edit(argv[3], NULL) == 0); /* no Bow Zoom key without the command */
+    assert(edit(argv[3], "binds.rml") == 1); /* the footer's clicks, but no Bow Zoom key without the command */
+    {
+        long n;
+        char *b = read_file("binds.rml", &n);
+        b = realloc(b, n + 1), b[n] = 0;
+        assert(strstr(b, "pointer-events: none") && !strstr(b, "+mousefix_zoom"));
+        free(b);
+    }
+    page = mod_page();
+    f = fopen("fallback_page.rml", "wb");
+    fputs(page, f);
+    fclose(f);
+    assert(strstr(page, "need the mod's dxgi.dll"));
+    free(page);
     commands_set_up = 1;
-    assert(edit(argv[3], "binds.rml") == 1);
+    assert(edit(argv[3], "binds.rml") == 2);
     {
         long n;
         char *b = read_file("binds.rml", &n);
@@ -217,6 +306,8 @@ int main(int argc, char **argv)
     fclose(f);
     for (int i = 1; i < S_COUNT; i++) {
         char id[64];
+        if (i == S_KEYS_SET)
+            continue; /* a marker, on no page */
         snprintf(id, sizeof id, "id=\"mf_%s\"", settings[i].key);
         assert(!strstr(page, id) != !strstr(xpage, id)); /* on exactly one of the pages */
         assert(!strncmp(settings[i].key, "crosshair", 9) == !!strstr(xpage, id));
@@ -287,11 +378,14 @@ int main(int argc, char **argv)
     menu_setting("bow_aim_sensitivity=0.5");
     menu_setting("loot_tracker=1");
     menu_setting("crosshair_size=9");
+    menu_setting("skip_intro_logos=0");
+    SET(S_KEYS_SET) = 1; /* the keys were set once: a reset does not bring them back */
     save_when_due(save_due);
     menu_setting("reset=1");
     assert(save_due && SET(S_BOW_AIM) == 0.5 && SET(S_LOOT) == 0 && SET(S_CH_SIZE) == 4 && SET(S_BLOCK_TOGGLE) == 0);
     for (int i = 1; i < S_COUNT; i++)
-        assert(SET(i) == defaults[i]);
+        assert(SET(i) == (i == S_KEYS_SET ? 1 : defaults[i]));
+    assert(SET(S_SKIP_LOGOS) == 1 && SET(S_SKIP_INTRO) == 1);
     save_when_due(save_due);
     menu_setting("reset=1");
     assert(save_due);
@@ -439,6 +533,7 @@ int main(int argc, char **argv)
     ((void **)(exe + bow_vtbl_rva))[7] = (void *)fake_equipped;
     ((void **)(exe + bow_vtbl_rva))[10] = (void *)fake_abort;
     AT(G_BOW_SERVICE, void **) = bow_obj;
+    options_frame(); /* a mission is on: the player's mode as it is from here */
 
     /* Toggles off: everything passes through. */
     press(hook_block, "block", 1), press(hook_block, "block", 0);
@@ -471,6 +566,171 @@ int main(int argc, char **argv)
         EXPECT("joy:-1 run:1.0 run:0 ");
         hook_joyforward(joy, "0", 0);
         calls[0] = 0;
+    }
+
+    /* The creep key and Run together, Walk by Default: the game has the first one pressed win, so creep is
+       let go and pressed again behind Run. The indicator shows creep by the creep key only. */
+    SET(S_SPEED_TIERS) = 1, SET(S_CREEP_TOGGLE) = 1;
+    press(hook_creep, "creepon", 1), press(hook_creep, "creepon", 0);
+    options_frame();
+    assert(!strcmp(config_log, "mousefix_toggle_state 1 1"));
+    call(hook_runon, "1.0");
+    mode[0x4d] = 1; /* the game: doubled */
+    options_frame();
+    assert(!strcmp(config_log, "mousefix_toggle_state 1 0"));
+    mode[0x4d] = 0;
+    call(hook_runon, "0");
+    options_frame();
+    assert(!strcmp(config_log, "mousefix_toggle_state 1 1"));
+    press(hook_creep, "creepon", 1), press(hook_creep, "creepon", 0);
+    EXPECT("creep:1.0 creep:0 run:1.0 creep:1.0 run:0 creep:0 ");
+
+    /* Run by Default: forward stays 4, the Run / Walk key is the game's creep, and the creep key also makes
+       forward 2. A held forward key and the stick follow at once. */
+    SET(S_SPEED_TIERS) = 2;
+    call(hook_forward, "4");
+    call(hook_runon, "1.0");
+    assert(mode[0x4c]);
+    options_frame(); /* walking is not creeping */
+    assert(!strcmp(config_log, "mousefix_toggle_state 1 0"));
+    EXPECT("fwd:4 creep:1.0 fwd:4 ");
+    press(hook_creep, "creepon", 1), press(hook_creep, "creepon", 0); /* both: creep */
+    EXPECT("creep:1.0 fwd:2 ");
+    call(hook_runon, "0"); /* Walk let go: the toggled creep stays */
+    EXPECT("creep:1.0 fwd:2 ");
+    press(hook_creep, "creepon", 1), press(hook_creep, "creepon", 0);
+    EXPECT("creep:0 fwd:4 ");
+    call(hook_forward, "0");
+    call(hook_runon, "1.0");
+    SET(S_SPEED_TIERS) = 0; /* changed while Walk is held: its release still ends the walk */
+    call(hook_runon, "0");
+    EXPECT("fwd:0 creep:1.0 creep:0 ");
+    SET(S_SPEED_TIERS) = 2;
+    {
+        char joy[] = "joyforward";
+        hook_joyforward(joy, "-1", 0);
+        press(hook_creep, "creepon", 1), press(hook_creep, "creepon", 0);
+        press(hook_creep, "creepon", 1), press(hook_creep, "creepon", 0);
+        hook_joyforward(joy, "0", 0);
+        EXPECT("joy:-1 creep:1.0 joy:-0.5 creep:0 joy:-1 joy:0 ");
+    }
+
+    /* A save loads with the creep toggled on and the Walk, forward and stick inputs held: the game makes a
+       new mode, at no speed. Nothing stays latched, and the next creep press creeps. */
+    {
+        static BYTE loaded[0x60];
+        char joy[] = "joyforward";
+        call(hook_forward, "4"), hook_joyforward(joy, "-1", 0), call(hook_runon, "1.0");
+        press(hook_creep, "creepon", 1), press(hook_creep, "creepon", 0);
+        assert(creeping() && walk_held);
+        calls[0] = 0;
+        options_frame(); /* the same mode: nothing */
+        EXPECT("");
+        AT(G_PLAYER_MODE, BYTE *) = loaded;
+        AT(G_PLAYER, int) = 0;
+        options_frame(); /* still loading */
+        assert(creeping());
+        AT(G_PLAYER, int) = 5;
+        options_frame();
+        EXPECT("creep:0 ");
+        assert(!creep_on && !walk_held && !AT(G_CREEP_HELD, int) && forward_key == 0 && joy_forward == 0);
+        call(hook_runon, "0"); /* the Walk key let go after the load */
+        press(hook_creep, "creepon", 1), press(hook_creep, "creepon", 0);
+        EXPECT("run:0 creep:1.0 "); /* creeps, and starts no walk by itself */
+        assert(creeping());
+        menu_setting("creep_toggle=0"); /* turned off while creeping: lets go */
+        EXPECT("creep:0 ");
+        assert(!creep_on && !AT(G_CREEP_HELD, int));
+        AT(G_PLAYER_MODE, BYTE *) = mode;
+        options_frame();
+        EXPECT("");
+    }
+    SET(S_SPEED_TIERS) = 0, SET(S_CREEP_TOGGLE) = 0;
+
+    /* Default keys: bound once, only where the command has no key and the key is free; binddef always. */
+    {
+        void *vtbl[32] = {0}, *binder[] = {exe + sig_rva[SIG_BINDER_VTBL]};
+        static BYTE row[0x200];
+        MsvcString *command = (MsvcString *)(row + ROW_COMMAND), *label = (MsvcString *)(row + ROW_LABEL);
+        unsigned mods = 1;
+
+        vtbl[12] = (void *)fake_run, vtbl[27] = (void *)fake_context_set;
+        vtbl[28] = (void *)fake_context_get, vtbl[31] = (void *)fake_first_key;
+        memcpy(binder[0], vtbl, sizeof vtbl);
+        AT(G_BINDER, void **) = binder;
+        assert(find_binder() == binder);
+        fake_run(NULL, "bind t +leanleft"), fake_run(NULL, "bind h +mousefix_detach");
+        SET(S_KEYS_SET) = 0, save_due = 0;
+        set_default_keys(binder);
+        assert(!strcmp(key_command(binder, "f"), "+runon") && !key_command(binder, "g") && context == 0);
+        assert(!strcmp(key_command(binder, "t"), "+leanleft") && SET(S_KEYS_SET) == 1 && save_due &&
+               save_due <= now_ticks() + idle_ticks); /* saved soon, not at the quit */
+        assert(!strcmp(bound[bound_index("g")].def, "+mousefix_detach"));
+        bound[bound_index("f")].cmd[0] = 0; /* cleared by the player: stays so */
+        set_default_keys(binder);
+        assert(!key_command(binder, "f"));
+        save_when_due(save_due);
+
+        /* The input set-up: the module's commands before the game's (which reads user.bnd), then the keys. */
+        memset(bound, 0, sizeof bound);
+        ((void **)binder[0])[22] = (void *)fake_add;
+        setup_input = fake_setup_input;
+        SET(S_KEYS_SET) = 0, commands_set_up = 0;
+        hook_setup_input();
+        assert(commands_set_up && added_at == 1 && set_up_at == 2);
+        assert(!strcmp(key_command(binder, "g"), "+use_item") && !strcmp(key_command(binder, "t"), "+mousefix_zoom"));
+        AT(G_BINDER, void **) = NULL; /* no binder: the game's set-up still runs */
+        hook_setup_input();
+        assert(added_at == 1 && set_up_at == 3);
+        AT(G_BINDER, void **) = binder;
+        memset(bound, 0, sizeof bound);
+        fake_run(NULL, "bind t +leanleft"), fake_run(NULL, "bind h +mousefix_detach");
+        save_when_due(save_due);
+
+        /* Without the dxgi.dll start the page has none of the module's rows; their names are known still. */
+        {
+            char *page_was = binds_page, name[96];
+            binds_page = NULL;
+            action_label("+mousefix_zoom", name, sizeof name), assert(!strcmp(name, "Bow Zoom"));
+            action_label("+mousefix_detach", name, sizeof name), assert(!strcmp(name, "Rope/Ladder Safe Detach"));
+            action_label("+runon", name, sizeof name), assert(!strcmp(name, "Run / Walk"));
+            action_label("+walkfast", name, sizeof name), assert(!strcmp(name, "+walkfast"));
+            binds_page = page_was;
+        }
+
+        /* The warning: a key in use shows its action and is taken by a second press, not at once. */
+        bind_redraw = fake_redraw;
+        idle_ticks = qpc_second();
+        *command = (MsvcString){.u.ptr = "+runon", .size = 6, .cap = 31};
+        *label = (MsvcString){.u.ptr = "Run", .size = 3, .cap = 31};
+        *(int *)(row + ROW_FILTER) = 2;
+        AT(G_BIND_ROW, BYTE *) = row;
+        AT(G_BIND_STARTED, double) = 1;
+        assert(!capture_key("k", &mods)); /* free */
+        /* The game translates the name at the start (seen live: "Move Forward uses ..."). */
+        assert(capture_key("t", &mods) && !strcmp(shown, "$bind:leanleft uses this key: press it again to replace"));
+        assert(!strcmp(label->u.ptr, "Run") && mods == 1);
+        assert(capture_key("t", &mods)); /* too soon */
+        assert(capture_key("h", &mods) && strstr(shown, "Rope/Ladder Safe Detach uses this key")); /* another key */
+        Sleep(CONFIRM_MS + 50);
+        assert(capture_key("t", &mods)); /* asks anew */
+        Sleep(CONFIRM_MS + 50);
+        assert(!capture_key("t", &mods));
+        AT(G_BIND_STARTED, double) = 2; /* another capture */
+        assert(capture_key("t", &mods));
+        fake_run(NULL, "bind t+ctrl +mousefix_zoom");
+        assert(capture_key("t+ctrl", &mods) && strstr(shown, "Bow Zoom uses this key"));
+        assert(capture_key("ctrl", &mods) && mods == 0); /* its Ctrl, let go */
+        assert(!capture_key("ctrl", &mods)); /* pressed anew: a free key like any other */
+        fake_run(NULL, "bind t +runon");
+        assert(!capture_key("t", &mods)); /* the row's own key */
+        fake_run(NULL, "bind t +leanleft");
+        *(int *)(row + ROW_FILTER) = 1; /* gamepad rows as in the game */
+        assert(!capture_key("t", &mods));
+        AT(G_BIND_ROW, BYTE *) = NULL;
+        assert(!capture_key("t", &mods));
+        AT(G_BINDER, void **) = NULL;
+        idle_ticks = 1000;
     }
 
     /* Safe Detach: only while climbing (after the game's climb state update), with no push, then no grab
@@ -574,7 +834,16 @@ int main(int argc, char **argv)
     press(hook_lean_left, "leanleft", 0);
     press(hook_lean_left, "leanleft", 1), press(hook_lean_left, "leanleft", 0);
     EXPECT("left:0 ");
-    SET(S_LEAN_TOGGLE) = 0;
+    press(hook_lean_right, "leanright", 1), press(hook_lean_right, "leanright", 0);
+    menu_setting("lean_toggle=0"); /* turned off while leaning: the lean ends */
+    EXPECT("right:1.0 right:0 ");
+    assert(lean_held == -1 && !mode[0x4e]);
+    menu_setting("lean_toggle=1");
+    press(hook_lean_left, "leanleft", 1), press(hook_lean_left, "leanleft", 0);
+    mode[0x4e] = 0; /* ended by the game: nothing to let go */
+    menu_setting("lean_toggle=0");
+    EXPECT("left:1.0 ");
+    assert(lean_held == -1);
 
     /* Creep Toggle. */
     SET(S_CREEP_TOGGLE) = 1;
