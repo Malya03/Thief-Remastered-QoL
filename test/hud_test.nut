@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MPL-2.0
 // Self-check of the HUD script (mod/sq_scripts/thief_mousefix.nut) without the game: the loot, ghost and
-// layout logic against stand-ins for the Dark script services it calls. Needs the Squirrel 3 interpreter.
+// layout logic, and that one failing readout leaves the rest, against stand-ins for the Dark script services
+// it calls. Needs the Squirrel 3 interpreter.
 // Run from the repository root: sq test/hud_test.nut
 
 // The game's print ends each line; sq's does not.
@@ -17,6 +18,7 @@ drawn <- [];    // [text, x, y] DrawString calls this frame
 barLines <- []; // y of DrawLine calls this frame
 itemsAt <- {};  // TOverlay item -> [x, y, w, h]
 nextItem <- 0;
+scans <- 0;     // GetDescendants("Object") calls: loot counts of the whole map
 
 class int_ref { v = 0; function tointeger() { return v; } }
 class vector { x = 0.0; y = 0.0; z = 0.0; }
@@ -30,7 +32,7 @@ Engine <- {
 Object <- {
 	function Named(name) { return name == "Player" ? 1 : 0; }
 	function Exists(obj) { return obj in ::props; }
-	function GetDescendants(a) { return a in ::arch ? ::arch[a] : []; }
+	function GetDescendants(a) { if (a == "Object") ::scans++; return a in ::arch ? ::arch[a] : []; }
 };
 Property <- {
 	function Possessed(obj, p) { return obj in ::props && p in ::props[obj]; }
@@ -125,7 +127,7 @@ quest.goal_type_0 <- 3;
 quest.goal_loot_0 <- 50;
 quest.total_loot <- 50;
 hud.frame = 0;
-hud.lootGoal = -1;
+hud.lootGoal = null;
 frames();
 check(shown("Loot left: 50   Goal met") != null, "loot goal met");
 // Found past the total (loot made after the first count): recounted, never under found.
@@ -133,6 +135,16 @@ quest.total_loot = 130;
 frames();
 check(hud.lootAll == 130 && quest.mousefix_loot_all == 130, "loot total recounted to found");
 check(shown("Loot left: 0") != null, "nothing left once found passes the total");
+// All of it found, then loot made by a script: counted again within 300 frames, not on every frame.
+props[14] <- {Loot = {Gold = 50}};
+arch["Object"].append(14);
+local scansWere = scans;
+hud.frame = 10;
+frames();
+check(scans == scansWere && hud.lootAll == 130 && shown("Loot left: 0") != null, "no map scan each frame at 100%");
+hud.frame = 300;
+frames();
+check(scans == scansWere + 1 && hud.lootAll == 150 && shown("Loot left: 20") != null, "loot made later, found at 100%");
 
 // --- ghost / alert --------------------------------------------------------------------------------------
 props[20] <- {AI = 1, AI_Team = 2, AI_Alertness = {Level = 1}}; // a guard (Bad 1)
@@ -170,6 +182,16 @@ hud.alertPeak = -1;
 hud.ais = null;
 frames();
 check(shown("ALERTED") != null, "peak from the quest var");
+// An AI with no alertness to read, and a link with no level: skipped, and the scan goes on to the rest.
+props[25] <- {AI = 1, AI_Team = 2, AI_Alertness = {Level = null}};
+arch["Creature"].insert(0, 25);
+links.append(["AIAwareness", 25, 1, {Level = 3}]);
+links.append(["AIAwareness", 20, 1, {Level = null}]);
+links[guardLink][3].Level = 3;
+props[20].AI_Alertness.Level = 3;
+hud.ais = null;
+frames();
+check(hud.alertLevel == 3 && !(hud.failed != null && "TrackAlert" in hud.failed), "null alertness and link level skipped");
 
 // --- layout -----------------------------------------------------------------------------------------------
 ND <- {g_PlayerCore = {m_handlers = [], function Subscribe(h, m) {}}}; // thiefee: the bow bar and scaled HUD need it
@@ -213,6 +235,35 @@ local it = itemsAt[hud.hudItems[0][0]];
 check(it[0] >= 0 && it[0] + it[2] <= 640 + 8 * 2 && it[1] + it[3] == 480 - 40, "scaled block on screen");
 hud.OnEndScript(null);
 check(hud.hudItems == null, "scaled items freed at the end");
+
+// A readout that throws: logged once, and the other readouts and the bow bar still drawn.
+cfg.mousefix_hud_scale = 100;
+cfg.mousefix_hud_pos = 0;
+local velocity = Physics.GetVelocity;
+Physics.GetVelocity = function(obj, v) { throw "no physics"; };
+hud.frame = 0;
+frames();
+check(shown("5.0") == null && shown("Loot: ") != null && barLines.len() && "Speed" in hud.failed,
+	"one readout failing leaves the rest");
+Physics.GetVelocity = velocity;
+cfg.mousefix_speed = 0;
+
+// A goal of all loot and of gold (VictoryCheck checks each): met only once the gold is found too, also gold
+// in a container the player carries.
+cfg.mousefix_loot = 3;
+quest.goal_gold_0 <- 60;
+hud.lootGoal = null;
+hud.frame = 0;
+frames();
+check(shown("Loot left: 20   Goal: 60") != null, "gold goal not met by other loot");
+links.append(["Contains", 1, 10, {}]);  // 50 gold carried
+props[30] <- {};                        // a carried container, with 50 gold in it
+links.append(["Contains", 1, 30, {}]);
+links.append(["Contains", 30, 14, {}]);
+hud.frame = 0;
+frames();
+check(hud.lootBy[1] == 100 && hud.lootBy[0] == 125, "loot in a carried container counted");
+check(shown("Loot left: 20   Goal met") != null, "gold goal met");
 
 if (failures)
 	throw failures + " HUD check(s) failed";

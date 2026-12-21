@@ -32,7 +32,8 @@ class MousefixHud extends IDarkOverlayHandler
 	loot = 0; // Loot Tracker: 0 off, 1 found / total, 2 found, 3 remaining
 	lootAll = -1; // loot in the mission, once counted
 	lootGot = 0; // loot found, counted every 15 frames
-	lootGoal = -1; // the loot a visible loot goal asks for (0: none), read every 300 frames
+	lootBy = null; // loot found by kind, as Carried gives it: [all, gold, gems, goods]
+	lootGoal = null; // what a visible loot goal asks for, as Goal gives it (all 0: none), read every 300 frames
 	ghost = 0; // Ghost / Alert
 	ais = null; // the mission's hostile AIs, found every 600 frames
 	alertLevel = 0; // the highest awareness of the player a living hostile AI has now, 0 to 3
@@ -237,40 +238,56 @@ class MousefixHud extends IDarkOverlayHandler
 		return Property.Get(obj, "Loot", "Gold") + Property.Get(obj, "Loot", "Gems") + Property.Get(obj, "Loot", "Art");
 	}
 
-	// Loot the player carries: picked-up loot stays an object in the inventory (Contains links from the
-	// player), and the total_loot quest var is not kept up to date while playing (seen on File 1).
+	// Loot the player carries, [all, gold, gems, goods]: picked-up loot stays an object in the inventory
+	// (Contains links from the player, and from a container the player carries, 3 deep), and the total_loot
+	// quest var is not kept up to date while playing (seen on File 1).
 	function Carried()
 	{
-		local got = 0, player = Object.Named("Player");
+		local got = [0, 0, 0, 0], player = Object.Named("Player");
 		if (player)
-			foreach (l in Link.GetAll("Contains", player, 0)) {
-				local obj = sLink(l).dest;
-				if (Property.Possessed(obj, "Loot"))
-					got += Value(obj);
-			}
+			CarriedIn(player, got, 0);
 		return got;
 	}
 
-	// The loot a visible loot goal asks for, 0 if none. Goals are quest vars goal_<field>_<n>, n 0 to 31; the
-	// game's VictoryCheck (convict script module) takes goal_type 3 as loot and checks goal_loot (all loot)
-	// and goal_gold, goal_gems, goal_goods each against what was found. Goals for other difficulties are
-	// invisible.
+	function CarriedIn(obj, got, depth)
+	{
+		foreach (l in Link.GetAll("Contains", obj, 0)) {
+			local item = sLink(l).dest;
+			if (Property.Possessed(item, "Loot"))
+				foreach (i, f in ["Gold", "Gems", "Art"]) {
+					local v = Property.Get(item, "Loot", f);
+					got[0] += v;
+					got[i + 1] += v;
+				}
+			else if (depth < 3)
+				CarriedIn(item, got, depth + 1);
+		}
+	}
+
+	// What a visible loot goal asks for, [all, gold, gems, goods], all 0 if none. Goals are quest vars
+	// goal_<field>_<n>, n 0 to 31; the game's VictoryCheck (convict script module) takes goal_type 3 as loot
+	// and checks goal_loot (all loot) and goal_gold, goal_gems, goal_goods each against what was found, so
+	// "all" is the larger of goal_loot and the three together, and the goal is met when each is. Goals for
+	// other difficulties are invisible. Of several, the biggest.
 	function Goal()
 	{
-		local goal = 0;
+		local goal = [0, 0, 0, 0];
 		for (local i = 0; i < 32; i++) {
 			local n = "_" + i;
 			if (!Quest.Exists("goal_type" + n) || Quest.Get("goal_type" + n) != 3)
 				continue;
 			if (Quest.Exists("goal_visible" + n) && !Quest.Get("goal_visible" + n))
 				continue;
-			local t = Quest.Exists("goal_loot" + n) ? Quest.Get("goal_loot" + n) : 0;
-			if (t <= 0)
-				foreach (f in ["goal_gold", "goal_gems", "goal_goods"])
-					if (Quest.Exists(f + n))
-						t += Quest.Get(f + n);
-			if (t > goal)
-				goal = t;
+			local need = [Quest.Exists("goal_loot" + n) ? Quest.Get("goal_loot" + n) : 0, 0, 0, 0], kinds = 0;
+			foreach (j, f in ["goal_gold", "goal_gems", "goal_goods"])
+				if (Quest.Exists(f + n)) {
+					need[j + 1] = Quest.Get(f + n);
+					kinds += need[j + 1];
+				}
+			if (kinds > need[0])
+				need[0] = kinds;
+			if (need[0] > goal[0])
+				goal = need;
 		}
 		return goal;
 	}
@@ -285,13 +302,15 @@ class MousefixHud extends IDarkOverlayHandler
 	}
 
 	// The mission's loot, carried or not, counted the first time and kept in a mission quest var, which
-	// the game saves with the game: a loaded save shows the same total. Found past it (loot made later),
-	// it is counted again, and never less than found.
+	// the game saves with the game: a loaded save shows the same total. Found past it, or all of it found
+	// (loot made later, by a script, is not in the first count), it is counted again, never less than
+	// found: found past it at once, found all of it every 300 frames, not a map scan each frame.
 	function Loot()
 	{
 		if (lootAll < 0 || frame % 15 == 1) {
-			lootGot = Carried();
-			local q = Quest.Get("total_loot");
+			lootBy = Carried();
+			lootGot = lootBy[0];
+			local q = Quest.Exists("total_loot") ? Quest.Get("total_loot") : 0;
 			if (q > lootGot)
 				lootGot = q;
 		}
@@ -304,15 +323,20 @@ class MousefixHud extends IDarkOverlayHandler
 			}
 			print("thief_mousefix HUD: loot " + lootGot + " found of " + lootAll);
 		}
-		if (lootGot > lootAll) {
+		if (lootGot > lootAll || (lootGot == lootAll && frame % 300 == 7)) {
 			local all = CountLoot();
-			lootAll = all > lootGot ? all : lootGot;
-			Quest.Set("mousefix_loot_all", lootAll);
-			print("thief_mousefix HUD: loot recounted, " + lootGot + " found of " + lootAll);
+			if (all < lootGot)
+				all = lootGot;
+			if (all != lootAll) {
+				lootAll = all;
+				Quest.Set("mousefix_loot_all", lootAll);
+				print("thief_mousefix HUD: loot recounted, " + lootGot + " found of " + lootAll);
+			}
 		}
-		if (lootGoal < 0 || frame % 300 == 2)
+		if (lootGoal == null || frame % 300 == 2)
 			lootGoal = Goal();
-		local got = lootGot, goal = lootGoal, text;
+		local got = lootGot, goal = lootGoal[0], by = lootBy != null ? lootBy : [got, 0, 0, 0], text;
+		local met = goal > 0 && got >= goal && by[1] >= lootGoal[1] && by[2] >= lootGoal[2] && by[3] >= lootGoal[3];
 		if (loot == 3)
 			text = format("Loot left: %d", lootAll > got ? lootAll - got : 0);
 		else if (loot == 2)
@@ -320,10 +344,10 @@ class MousefixHud extends IDarkOverlayHandler
 		else
 			text = format("Loot: %d / %d", got, lootAll);
 		if (goal > 0)
-			text += got >= goal ? "   Goal met" : loot == 3 ? format("   Goal: %d to go", goal - got) : format("   Goal: %d", goal);
+			text += met ? "   Goal met" : loot == 3 && goal > got ? format("   Goal: %d to go", goal - got) : format("   Goal: %d", goal);
 		if (lootAll > 0 && got >= lootAll)
 			return [text, 255, 200, 0]; // all of it
-		if (goal > 0 && got >= goal)
+		if (met)
 			return [text, 60, 255, 60];
 		return [text, 255, 255, 255];
 	}
@@ -358,8 +382,12 @@ class MousefixHud extends IDarkOverlayHandler
 			if (Property.Possessed(ai, "AI_Mode") && Property.Get(ai, "AI_Mode") == 5)
 				continue; // dead
 			local alert = Property.Get(ai, "AI_Alertness", "Level");
+			if (alert == null)
+				continue; // no alertness to read (yet): null would throw at the compare, ending the scan
 			foreach (l in Link.GetAll("AIAwareness", ai, player)) {
 				local v = LinkTools.LinkGetData(l, "Level");
+				if (v == null)
+					continue;
 				if (v > alert)
 					v = alert;
 				if (v > level)
@@ -376,7 +404,8 @@ class MousefixHud extends IDarkOverlayHandler
 	function Ghost()
 	{
 		local names = ["None", "Low", "Moderate", "High"], status = ["GHOST", "GHOST", "ALERTED", "SPOTTED"];
-		local text = status[alertPeak > 3 ? 3 : alertPeak] + "   Alert: " + names[alertLevel > 3 ? 3 : alertLevel];
+		local peak = alertPeak < 0 ? 0 : alertPeak > 3 ? 3 : alertPeak, level = alertLevel < 0 ? 0 : alertLevel > 3 ? 3 : alertLevel;
+		local text = status[peak] + "   Alert: " + names[level];
 		if (alertLevel >= 3 || alertPeak >= 3)
 			return [text, 255, 60, 60];
 		if (alertLevel >= 2 || alertPeak >= 2)
@@ -416,8 +445,9 @@ class MousefixHud extends IDarkOverlayHandler
 	// in one corner. A null line keeps its row in the default layout and is left out in a corner.
 	function Blocks(c)
 	{
-		local under = [speed > 0 ? Speed() : null, toggles ? Toggles() : null];
-		local side = [loot ? Loot() : null, ghost ? Ghost() : null];
+		local under = [speed > 0 ? Readout("Speed", Speed.bindenv(this)) : null,
+			toggles ? Readout("Toggles", Toggles.bindenv(this)) : null];
+		local side = [loot ? Readout("Loot", Loot.bindenv(this)) : null, ghost ? Readout("Ghost", Ghost.bindenv(this)) : null];
 		if (hudPos == 0) {
 			local y = bowDraw && BarOffset() + 6 > 40 ? BarOffset() + 6 : 40; // clear of the bow bar (2 high)
 			return [[c[0] / 2, c[1] / 2 + y, 1, false, under], [c[0] - 12, 12, 2, false, side]];
@@ -431,6 +461,17 @@ class MousefixHud extends IDarkOverlayHandler
 		// Bottom corners clear the health row (about 27 canvas units high at 1440p, seen live); the weapon and
 		// item icons, shown while one is selected, still can overlap.
 		return [[right ? c[0] - 12 : 12, bottom ? c[1] - 40 : 12, right ? 2 : 0, bottom, lines]];
+	}
+
+	// A readout's line, or null if it throws (logged once): the other readouts still draw.
+	function Readout(what, fn)
+	{
+		try {
+			return fn();
+		} catch (e) {
+			Fail(what, e);
+		}
+		return null;
 	}
 
 	function Width(text)
@@ -452,16 +493,23 @@ class MousefixHud extends IDarkOverlayHandler
 		}
 	}
 
+	// Each part in a try of its own (and each readout, in Blocks): one that throws is logged once and leaves
+	// the others drawn, the stock crosshair hidden or shown as it should be.
 	function DrawHUD()
 	{
+		local c = null;
 		try {
 			Refresh();
-			try {
-				TrackAlert();
-			} catch (e) {
-				Fail("TrackAlert", e); // the readouts still draw
-			}
-			local c = Canvas();
+		} catch (e) {
+			Fail("Refresh", e);
+		}
+		try {
+			TrackAlert();
+		} catch (e) {
+			Fail("TrackAlert", e);
+		}
+		try {
+			c = Canvas();
 			blocks = Blocks(c);
 			foreach (b in blocks) // measured here: GetStringSize gives 0 in DrawTOverlay (seen live)
 				foreach (l in b[4])
@@ -470,11 +518,20 @@ class MousefixHud extends IDarkOverlayHandler
 			if (hudScale == 100 || !subscribed) // scaled: DrawTOverlay draws them (subscribed: their items can be freed)
 				foreach (b in blocks)
 					DrawLines(b[4], b[0], b[3] ? b[1] - 12 * b[4].len() : b[1], b[2]);
-			if (bowDraw && ("ND" in getroottable()))
+		} catch (e) {
+			blocks = null;
+			Fail("DrawHUD", e);
+		}
+		try {
+			if (c != null && bowDraw && ("ND" in getroottable()))
 				BowBar(c[0] / 2, c[1] / 2);
+		} catch (e) {
+			Fail("BowBar", e);
+		}
+		try {
 			StockReticle(!custom);
 		} catch (e) {
-			Fail("DrawHUD", e);
+			Fail("StockReticle", e);
 		}
 	}
 

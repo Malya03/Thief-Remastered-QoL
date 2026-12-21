@@ -8,7 +8,8 @@ Each entry below names an address in the exe this was made for (Steam build 2733
 signature starts and, for data, the instruction whose RIP-relative operand (or call target) gives the
 address, or whose displacement gives the offset of a field. A signature is that code with every rel32
 displacement (and those field offsets) wildcarded, grown an instruction at a
-time until it matches once in .text. The C side requires exactly one match per signature, decodes the
+time until it has MIN_FIXED fixed bytes and matches once in .text, counted overlapping as the C scanner
+counts. The C side requires exactly one match per signature, decodes the
 operand, and checks the result lands in the right kind of section. After a game update, find the new
 addresses (the old signatures that still match help), edit SPEC and run this again.
 """
@@ -76,6 +77,15 @@ SPEC = [
     # CheckParm("-skipmovies"), test eax, eax, and the jump at +0x16: startup logos, intro movie
     ("SKIP_LOGOS", 0x15F579, None, 0x18),
     ("SKIP_INTRO", 0x4380C5, None, 0x18),
+    # the two calls that make the player's mode (a load, a mission start), and the size it is allocated
+    ("MODE_MAKE", 0x1A0A98, 0x1A0A98, 5),
+    ("MODE_MAKE_INIT", 0x1A0F2A, 0x1A0F2A, 5),
+    ("MODE_SIZE", 0x1A1F10, 0x1A1F35, 0x2A),    # make_mode: mov edx, <size>; call operator new
+    # fields of the mode (see FIELDS), each right after the load of the mode pointer
+    ("MODE_JUMP", 0x498CF1, 0x498CF8, 0),       # jump: mov byte [rax+<jump held>], 1
+    ("MODE_SLOW", 0x497AC0, 0x497AF5, 0),       # joyforward: mov [rcx+<half or double speed>], al
+    ("MODE_FAST", 0x497AC0, 0x497AFA, 0),       # mov byte [rcx+<double speed>], 0
+    ("MODE_LEANING", 0x4988F2, 0x4988F9, 0),    # leanleft: cmp byte [rbx+<leaning>], 0
 ]
 # data the gameplay options read: a referencing instruction is picked, inside the bow zoom update if
 # it has one
@@ -85,9 +95,12 @@ DATA = [
     ("ARM_TIME", 0xF721D1C), ("CAMERA", 0xF721CF0), ("NOW_MS", 0x19DE0C0), ("ZOOM_OUT_START", 0xF725630),
     ("ZOOM_OUT_FROM", 0xF725634), ("CLIMBING", 0x19C8048), ("CREEP_HELD", 0xF725A94),
 ]
-# instructions whose displacement is the offset of a field: {RVA: bytes in it}. It is wildcarded like a
-# rel32, and a SPEC entry that decodes one of these gives the offset, not an RVA
-FIELDS = {0x95B4F0: 1, 0x95B794: 4, 0x280765: 4, 0x280813: 4, 0x28081F: 4, 0x280826: 4}
+# instructions whose displacement (or immediate) is the offset or size of a field: {RVA: bytes in it, at
+# the instruction's end, or (bytes, where they start)}. It is wildcarded like a rel32, and a SPEC entry
+# that decodes one of these gives the value, not an RVA
+FIELDS = {0x95B4F0: 1, 0x95B794: 4, 0x280765: 4, 0x280813: 4, 0x28081F: 4, 0x280826: 4,
+          0x1A1F35: (4, 1), 0x498CF8: (1, 2), 0x497AF5: 1, 0x497AFA: (1, 2), 0x4988F9: (1, 2)}
+MIN_FIXED = 12  # bytes a signature has besides its wildcards: fewer could match other code after an update
 PREFER = (0x455490, 0x4555AC)
 MAX_LEN = 400  # the lean commands differ only far in
 
@@ -124,7 +137,8 @@ def masked(insn):
     rva, b, text = insn
     pat = list(b)
     if rva in FIELDS:
-        pat[-FIELDS[rva]:] = [None] * FIELDS[rva]  # no immediate after it in any of them
+        size, at = field(rva, len(b))
+        pat[at:at + size] = [None] * size
         return pat
     m = re.search(r"# 0x([0-9a-f]+)", text)
     if m and "rip" in text:
@@ -137,8 +151,15 @@ def masked(insn):
     return pat
 
 
+def field(rva, length):
+    """(bytes, where they start) of the field value in the instruction at rva, length bytes long."""
+    f = FIELDS[rva]
+    return f if isinstance(f, tuple) else (f, length - f)
+
+
 def count(text, pat):
-    rx = re.compile(b"".join(b"." if c is None else re.escape(bytes([c])) for c in pat), re.S)
+    """Matches of pat in text, overlapping ones too (a lookahead), as the C scanner counts them."""
+    rx = re.compile(b"(?=" + b"".join(b"." if c is None else re.escape(bytes([c])) for c in pat) + b")", re.S)
     return sum(1 for _ in rx.finditer(text))
 
 
@@ -150,7 +171,8 @@ def operand(exe, rva):
     assert None in pat, insn
     at = pat.index(None)
     if rva in FIELDS:
-        return at, FIELDS[rva], struct.unpack_from({1: "<b", 4: "<i"}[FIELDS[rva]], insn[1], at)[0]
+        size = field(rva, len(pat))[0]
+        return at, size, struct.unpack_from({1: "<b", 4: "<i"}[size], insn[1], at)[0]
     return at, len(pat), rva + len(pat) + struct.unpack_from("<i", insn[1], at)[0]
 
 
@@ -158,7 +180,7 @@ def signature(exe, text, start, cover):
     pat = []
     for insn in disasm(exe, start, MAX_LEN):
         pat += masked(insn)
-        if len(pat) >= max(cover, 12) and count(text, pat) == 1:
+        if len(pat) >= max(cover, 12) and len(pat) - pat.count(None) >= MIN_FIXED and count(text, pat) == 1:
             return pat
         if len(pat) >= MAX_LEN:
             break

@@ -1,7 +1,9 @@
-# Thief Remastered QoL (thief_mousefix 3.7)
+# Thief Remastered QoL (thief_mousefix 3.7.1)
 
 Exact 1:1 mouse turning, an Overwatch-style Field of View and a set of quality-of-life options for
-**Thief: The Dark Project Remastered** (Steam, app 4200960), on Windows and on Linux with Proton.
+**Thief: The Dark Project Remastered** (Steam, app 4200960). Built and tested on Linux with Proton.
+It is a Windows mod and should work on Windows, but it is **untested on Windows 11** (see
+[Known notes](#known-notes)).
 
 Authors: Gemini, Claude, Malya_03. License: [MPL-2.0](LICENSE).
 
@@ -75,8 +77,11 @@ This repository holds only the mod's own source code and assets. It contains no 
   - Speed (horizontal or 3D).
   - Toggle indicators: CREEP, LEAN L/R/F, BLOCK, BOW AIM.
   - Loot tracker: Found / Total, Found, or Remaining. With a loot goal it adds what is left to the
-    goal, turns green once the goal is met and gold at all the loot. The total survives save and
-    load. Loot that appears later in the mission raises the total once you find more than it.
+    goal, turns green once the goal is met and gold at all the loot. A goal of gold, gems or goods
+    counts as met only once each of them is found, as the game checks it. Loot inside a container
+    you carry counts as found. The total survives save and load. Loot that appears later in the
+    mission raises the total once you find more than it, or within about 5 seconds once you have
+    found all of it.
   - Ghost / Alert (off by default): GHOST while no guard got past low alert, ALERTED once one
     reached moderate, SPOTTED once one reached high, and the highest alert now. It counts only
     hostile AIs and only their alert about you: rats, neutral AIs and guards fighting each other
@@ -97,9 +102,10 @@ pages back to its default. It keeps Mouse Sensitivity, Bow Aim Sensitivity and F
 The Bow Zoom (T), Safe Detach (G) and Run / Walk (F) keys are in **Options > Controls > Keyboard
 Bindings**, above Use Item. The mod binds these defaults once, at its first start, and only if the
 action has no key yet and the key is free. After that they are yours: cleared keys stay cleared.
-Reset Bind and Reset All Binds bring them back. The mod notes in `thief_mousefix.cfg` at once that it
-set them, while the game writes the keys to `user.bnd` when you quit or close the options. If the
-game was killed in between and the keys are missing, use Reset Bind on them.
+Reset Bind and Reset All Binds bring them back. The game writes the keys to `user.bnd` when you quit
+or close the options, and the mod notes in `thief_mousefix.cfg` that it set them only when the game
+quits. If the game crashes before that, the mod binds them again at the next start, where they are
+still free.
 
 ## Sensitivity conversion
 
@@ -126,7 +132,7 @@ and horizontal turning match.
 3. If the folder already has a `dxgi.dll` from ReShade or Luma, rename it to `dxgi_reshade.dll`
    first. The mod then chains to it (see [dxgi chaining](#dxgi-chaining-thief_mousefixini)).
 4. Start the game. In **Extras > Mods**, tick **thief_mousefix**, then **Apply**.
-5. Check `thief_mousefix.log` in the game folder: it should say `thief_mousefix 3.7: active`.
+5. Check `thief_mousefix.log` in the game folder: it should say `thief_mousefix 3.7.1: active`.
 
 ### Linux (Proton)
 
@@ -169,7 +175,8 @@ This file is written by the menu, in the game folder: one `key value` pair per l
 Bow Aim Sensitivity and every Mod Settings and Crosshair value.
 
 Changes are saved half a second after the last one, or when the game quits. A missing or unknown
-key falls back to its default. `default_keys_set 1` means the mod's default keys were set once.
+key falls back to its default. `default_keys_set 1` means the mod's default keys were set once (it is
+written when the game quits).
 
 ### dxgi chaining: `thief_mousefix.ini`
 
@@ -194,12 +201,19 @@ Requirements:
 - `x86_64-w64-mingw32-gcc` (MinGW-w64)
 - `zip`
 - `sh`
+- for the self-checks (see [Tests](#tests)): Wine, Lua 5.1 to 5.4 or LuaJIT, the Squirrel 3 interpreter
+  `sq`, and the game: its `Thief1Remastered.exe` and two menu pages from its `base.kpf`
 
-Then run:
+Then run, with the paths to the menu pages, the game exe and `sq`:
 
 ```bash
-./build.sh
+MENU_RML=/path/to/pages GAME_EXE="/path/to/Thief1Remastered.exe" SQ=/path/to/sq ./build.sh
 ```
+
+The build runs every self-check before it packs anything, and stops if one fails. It also stops if one
+cannot run because something it needs is missing, and lists what. To build without those, for example
+without the game at hand, set `SKIP_TESTS=1`: the build then skips each missing check and says so. A
+check that runs and fails still stops it.
 
 This builds:
 
@@ -216,26 +230,24 @@ It stops if the version in `mousefix.c`, `mod/modinfo.json` and this file is not
 `test/mftest.c` checks the mod against a fake game image. It covers the menu edits, both settings
 pages, the settings file with defaults, reset and a 3.5 file, the turn scale, bow zoom and its
 sensitivity scaling, the bow draw state, the command hooks (toggles, speed tiers on keys and the
-stick, safe detach, a load with keys held), the bunny hop, the input set-up, the default keys, the key
-conflict warning and the startup video skips.
+stick, safe detach, a load with keys held, a load that puts the new player mode at the old address,
+a weapon switch with a toggled bow drawn), the bunny hop, the input set-up, the default keys (saved
+only at the quit), the key conflict warning and the startup video skips.
 
-`test/hud_test.nut` checks the HUD script without the game: the loot count, the ghost / alert
-filter, and the layout (the speed readout clear of the bow bar, corners, HUD Scale). It needs the
-Squirrel 3 interpreter `sq`. That is optional: `build.sh` runs the test when `sq` is on `PATH` or
-`SQ=/path/to/sq` is set, and skips it otherwise. From the repository root:
+`test/hud_test.nut` checks the HUD script without the game: the loot count (loot made later, a goal by
+kind, a carried container), the ghost / alert filter (also AIs with nothing to read), that one failing
+readout leaves the others, and the layout (the speed readout clear of the bow bar, corners, HUD Scale).
+It needs the Squirrel 3 interpreter `sq`, on `PATH` or as `SQ=/path/to/sq`. Squirrel 3.2 built from
+its source works (`make` in its folder gives `bin/sq`). `sq` exits with 0 even when a script fails, so
+`build.sh` reads the last line. From the repository root:
 
 ```bash
 sq test/hud_test.nut
 ```
 
 `mftest.c` needs Wine and two stock menu pages from the game's `base.kpf`. They are not in this
-repository. `build.sh` runs `mftest.c` and then `page_keys.lua` by itself when it finds the pages in
-`test/` (git ignores them there) or in `MENU_RML`, and skips both otherwise. `GAME_EXE` adds the
-signature check:
-
-```bash
-MENU_RML=/path/to/pages GAME_EXE="/path/to/Thief1Remastered.exe" ./build.sh
-```
+repository. `build.sh` runs `mftest.c` and then `page_keys.lua` with the pages in `test/` (git ignores
+them there) or in `MENU_RML`. `GAME_EXE` adds the signature check against the game.
 
 To run them by hand, use an empty folder:
 
@@ -244,7 +256,7 @@ unzip -j "<game folder>/base.kpf" menu/options_controls.rml menu/options_kbmbind
 ```
 
 ```bash
-x86_64-w64-mingw32-gcc -Wall -I<repo> -o mftest.exe <repo>/test/mftest.c
+x86_64-w64-mingw32-gcc -Wall -Wextra -I<repo> -o mftest.exe <repo>/test/mftest.c
 ```
 
 ```bash
@@ -275,6 +287,10 @@ generated by `tools/make_signatures.py` from your own copy of the game:
 tools/make_signatures.py Thief1Remastered.exe > signatures.inc
 ```
 
+Each signature has at least 12 fixed bytes and must match exactly once in the game's code, overlapping
+matches counted, in the script as in the mod. The player mode's fields the mod reads and writes come
+from signatures too, and the mod checks they lie inside the mode before it uses them.
+
 After a game update, update the addresses in the script's `SPEC` table and generate the file again.
 
 ## Known notes
@@ -286,7 +302,9 @@ After a game update, update the addresses in the script's `SPEC` table and gener
   is selected, can overlap it.
 - The FOV is checked on 16:9 only. Other aspect ratios keep the 16:9 view's height.
 - Made for Steam build 27330325 (December 2026).
-- Tested on Linux with Proton. **Not yet verified on Windows 11, or with ReShade or Luma chained.**
+- Built and tested on Linux with Proton only. **Untested on Windows 11** (and on Windows 10), and with
+  ReShade or Luma chained. The mod should work there, but nobody has checked it yet; a
+  `thief_mousefix.log` from Windows is welcome (see [Reporting problems](#reporting-problems)).
 
 ## Reporting problems
 

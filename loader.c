@@ -8,8 +8,10 @@
  * the exe's import of SDL3.dll!SDL_InitSubSystem at itself; the game's first call to it (its main
  * thread, at startup, before the window, renderer and input exist, outside the loader lock) loads
  * thief_mousefix-windows-x86_64.dll from this file's folder and calls MousefixStart, which patches the
- * game. Nothing else happens in DllMain. If the DLL is missing or does not load, the game runs as
- * stock and this file writes why into thief_mousefix.log.
+ * game. DllMain loads no DLL and waits on nothing; if it cannot find or swap the slot, it writes why
+ * into thief_mousefix.log (CreateFileW, WriteFile) and THIEF_MOUSEFIX_LOADER, as log_failure does when
+ * the DLL is missing or does not load. The game then runs as stock until the mod's DML starts the DLL
+ * at the first mission, which begins thief_mousefix.log anew and logs THIEF_MOUSEFIX_LOADER in it.
  *
  * Every export of the system dxgi.dll (the set ReShade's dxgi.dll also exports) is a stub that jumps
  * to the same export of the real dxgi.dll, so the arguments pass through untouched whatever they
@@ -196,10 +198,11 @@ __asm__(".text\n" EXPORTS(STUB_EXPORT)
 
 static _Bool (*real_init_subsystem)(UINT32 flags); /* SDL3 returns a C bool */
 
-/* When the mod DLL cannot start, nothing else can say why: write thief_mousefix.log here. */
+/* When the mod DLL cannot start, nothing else can say why: write thief_mousefix.log here. Also from
+   DllMain, where only kernel32 file calls run (no DLL loads, no waits). */
 static void log_failure(const char *what, DWORD error)
 {
-    char line[256], digits[12], *d = digits + sizeof digits - 1;
+    char line[256], digits[12], *d = digits + sizeof digits - 1, *msg;
     HANDLE f;
     DWORD written;
 
@@ -208,10 +211,13 @@ static void log_failure(const char *what, DWORD error)
         *--d = (char)('0' + error % 10);
     while ((error /= 10) && d > digits);
     lstrcpyA(line, "thief_mousefix dxgi.dll: ");
+    msg = line + lstrlenA(line);
     lstrcatA(line, what);
     lstrcatA(line, " (Windows error ");
     lstrcatA(line, d);
-    lstrcatA(line, ")\r\n");
+    lstrcatA(line, ")");
+    SetEnvironmentVariableA("THIEF_MOUSEFIX_LOADER", msg); /* for the mod's log, if the DML starts it later */
+    lstrcatA(line, "\r\n");
     if (!dir_end) {
         OutputDebugStringA(line);
         return;

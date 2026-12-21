@@ -103,7 +103,7 @@
 #include <stdlib.h>
 #include <string.h>
 
-#define MOUSEFIX_VERSION "3.7"
+#define MOUSEFIX_VERSION "3.7.1"
 #define BOW_PULL_SPEED 6144           /* turn / 4 while the bow is drawn */
 #define SWORD_SPEED 0x3000            /* turn / 2 while the sword swings or blocks */
 #define SETTING_DOC "thief_mousefix:" /* document name the menu opens for a change, then key=value */
@@ -131,7 +131,12 @@ static BYTE *sig_at[SIG_COUNT]; /* where each signature matched */
 static DWORD sig_rva[SIG_COUNT]; /* the RVA it gives (its operand's target, or where it matched), or the offset */
 static DWORD bow_vtbl_rva;       /* found by the slots it holds, IsEquipped [7] and AbortAttack [10] */
 #define G_PLAYER sig_rva[SIG_PLAYER]           /* int: the player object */
-#define G_PLAYER_MODE sig_rva[SIG_PLAYER_MODE] /* BYTE *: +0x4b jump held, +0x4c half or double speed, +0x4d double, +0x4e leaning */
+#define G_PLAYER_MODE sig_rva[SIG_PLAYER_MODE] /* BYTE *: the player's mode, MODE_SIZE bytes; its fields: */
+#define MODE_SIZE sig_rva[SIG_MODE_SIZE]       /* what the game allocates for it (0x54) */
+#define MODE_JUMP sig_rva[SIG_MODE_JUMP]       /* BYTE: jump held, as far as mantling goes (0x4b) */
+#define MODE_SLOW sig_rva[SIG_MODE_SLOW]       /* BYTE: half or double speed (0x4c) */
+#define MODE_FAST sig_rva[SIG_MODE_FAST]       /* BYTE: double (0x4d) */
+#define MODE_LEANING sig_rva[SIG_MODE_LEANING] /* BYTE: leaning (0x4e) */
 #define G_BOW_ATTACK sig_rva[SIG_BOW_ATTACK]   /* int: a bow attack (draw or hold) is on */
 #define G_SWORD_OUT sig_rva[SIG_SWORD_OUT]     /* int: sword equipped */
 #define G_BLOCK_QUEUED sig_rva[SIG_BLOCK_QUEUED] /* int: block pressed before the sword was ready */
@@ -730,6 +735,22 @@ static LONGLONG now_ticks(void)
     return t.QuadPart;
 }
 
+/* printf at buf + n (buf has size bytes, n of them used); returns the new n, at most size - 1, so a
+   cut text stays terminated and a next call cannot write past the end. */
+__attribute__((format(printf, 4, 5))) static int append(char *buf, int size, int n, const char *fmt, ...)
+{
+    va_list ap;
+    int w;
+
+    if (n < 0 || n >= size - 1)
+        return size - 1;
+    va_start(ap, fmt);
+    w = vsnprintf(buf + n, size - n, fmt, ap);
+    va_end(ap);
+    buf[size - 1] = 0; /* msvcrt leaves a cut text unterminated */
+    return w < 0 || n + w >= size - 1 ? size - 1 : n + w;
+}
+
 /* One line of thief_mousefix.log, after the local time. The file is unbuffered, so a crash keeps
    every line before it, and each line is one write, so threads do not mix theirs. */
 __attribute__((format(printf, 1, 2))) static void log_line(const char *fmt, ...)
@@ -868,6 +889,7 @@ static int keep_block, keep_use, keep_lean[3], keep_creep; /* releases the modul
 static int use_down;        /* the attack button is held (its press reached the game) */
 
 static void format_settings(void);
+static int keys_unsaved; /* S_KEYS_SET is 1, but thief_mousefix.cfg gets 0 until the game quits */
 static volatile LONGLONG save_due; /* QPC time to write thief_mousefix.cfg (a setting changed), 0 if none */
 
 static int pressed(const char *val)
@@ -978,14 +1000,14 @@ static char *lean(int i, char *name, char *val, int x)
     if (!SET(S_LEAN_TOGGLE))
         return orig_lean[i](name, val, x);
     keep_lean[i] = 1;
-    if (lean_held >= 0 && !(mode && mode[0x4e]))
+    if (lean_held >= 0 && !(mode && mode[MODE_LEANING]))
         lean_held = -1;
     if (lean_held == i) {
         lean_held = -1;
         return orig_lean[i](name, cmd_up, x);
     }
     r = orig_lean[i](name, val, x);
-    lean_held = mode && mode[0x4e] ? i : -1;
+    lean_held = mode && mode[MODE_LEANING] ? i : -1;
     return r;
 }
 static void release_lean(void)
@@ -995,7 +1017,7 @@ static void release_lean(void)
     int i = lean_held;
 
     lean_held = -1;
-    if (mode && mode[0x4e]) /* else the game has ended it */
+    if (mode && mode[MODE_LEANING]) /* else the game has ended it */
         orig_lean[i](name, cmd_up, 0);
 }
 static char *hook_lean_left(char *name, char *val, int x) { return lean(0, name, val, x); }
@@ -1012,15 +1034,27 @@ static int creeping(void)
 
 /* A save or a mission loaded: the game has made the player's mode anew, at no speed, but its creep flag
    and what the module remembers of the keys are left from before, so the first creep press would end a
-   creep that is not there. As if those keys were let go.
-   shortcut: a load is told by the mode's new address, which the allocator could reuse; if a creep press is
-   ever lost after a load, hook the call that makes the mode (0x1401a0a98). */
+   creep that is not there. As if every key the module follows were let go. Told by hook_make_mode (the
+   new mode can be at the old one's address) or, failing that, by the mode's new address. */
 static void new_player(void)
 {
     if (creep_on || walk_held)
         orig_creep(name_creep, cmd_up, 0);
-    creep_on = walk_held = 0;
+    creep_on = walk_held = run_held = use_down = 0;
+    keep_block = keep_use = keep_creep = keep_lean[0] = keep_lean[1] = keep_lean[2] = 0;
+    zoom_key = jump_key = 0;
+    lean_held = -1; /* the new mode does not lean */
     forward_key = joy_forward = 0;
+}
+
+static void (*make_mode)(void);  /* the game's: makes the player's mode (G_PLAYER_MODE) */
+static volatile LONG modes_made; /* how many times it has, since the module started */
+
+/* Stands in for the two calls that make the player's mode: a load, a new mission. */
+__attribute__((used)) void hook_make_mode(void)
+{
+    make_mode();
+    InterlockedIncrement(&modes_made);
 }
 
 /* Creep on or off. The Walk key is the game's creep too (it halves the run), and creeping then has the
@@ -1192,8 +1226,9 @@ static const struct {
 
 /* Default keys of the module's commands, free in the game's own bindings. They are what Reset Bind and
    Reset All Binds give, and the first time the module runs (S_KEYS_SET) it binds each one whose command has no
-   key and whose key does nothing. That it ran is saved at once; the game writes user.bnd, with the keys,
-   when it quits or the options close. */
+   key and whose key does nothing. The game writes user.bnd, with the keys, when it quits or the options
+   close, so that it ran is saved only at the game's quit (hook_sdl_quit, keys_unsaved): after a crash the
+   next start binds them again (where still free), not never. */
 static void set_default_keys(void **binder)
 {
     void **vtbl = *binder;
@@ -1215,11 +1250,8 @@ static void set_default_keys(void **binder)
                  has[0] ? has : used ? used : "");
     }
     ((void (*)(void *, int, int))vtbl[27])(binder, context, 1);
-    if (!SET(S_KEYS_SET)) {
-        SET(S_KEYS_SET) = 1;
-        format_settings();
-        save_due = now_ticks() + idle_ticks / 2;
-    }
+    if (!SET(S_KEYS_SET))
+        SET(S_KEYS_SET) = keys_unsaved = 1; /* saved as 0 until the quit (format_settings) */
 }
 
 static char *binds_page; /* the Keyboard Bindings page as served, for its rows' labels */
@@ -1384,8 +1416,8 @@ __attribute__((used)) void bow_zoom(int active, float pull)
 static void tell_toggles(const BYTE *mode)
 {
     static int told = -1;
-    int lean = lean_held >= 0 && mode && mode[0x4e] ? lean_held : -1;
-    int creep = SET(S_CREEP_TOGGLE) && mode && mode[0x4c] && !mode[0x4d] && creeping();
+    int lean = lean_held >= 0 && mode && mode[MODE_LEANING] ? lean_held : -1;
+    int creep = SET(S_CREEP_TOGGLE) && mode && mode[MODE_SLOW] && !mode[MODE_FAST] && creeping();
     int s = creep | (lean >= 0 ? 2 << lean : 0) | block_latched << 4 | aim_latched << 5;
 
     if (scripts_told && s != told) {
@@ -1416,6 +1448,7 @@ static void options_frame(void)
 {
     static int airborne;
     static const BYTE *known_mode;
+    static LONG known_made;
     BYTE *mode;
     int player;
 
@@ -1423,10 +1456,19 @@ static void options_frame(void)
         return;
     if (block_latched && !AT(G_SWORD_OUT, int))
         release_block(); /* the sword went away blocking: no block waits for its return */
+    if (aim_latched && !bow_out()) { /* the bow went away drawn (weapon switch, death, load) */
+        aim_latched = keep_use = 0;
+        if (!use_down)
+            orig_use(name_use, cmd_up, 0); /* the release the toggle kept */
+    }
     mode = AT(G_PLAYER_MODE, BYTE *);
     player = AT(G_PLAYER, int);
-    if (mode && player && mode != known_mode) {
+    if (mode && player && (mode != known_mode || modes_made != known_made)) {
+        if (known_mode) /* not the first mission of this run */
+            log_line("player mode made anew%s: held keys and toggles let go\n",
+                     mode == known_mode ? " at the old address" : "");
         known_mode = mode;
+        known_made = modes_made;
         new_player();
     }
     tell_toggles(mode);
@@ -1443,7 +1485,7 @@ static void options_frame(void)
         airborne = 0;
         orig_jump(name_jump, cmd_down, 1); /* landed with jump held: jump again */
         if (!SET(S_BHOP_MANTLE) && (mode = AT(G_PLAYER_MODE, BYTE *)))
-            mode[0x4b] = 0; /* jump is not held as far as mantling goes */
+            mode[MODE_JUMP] = 0; /* jump is not held as far as mantling goes */
         if (dbg)
             fprintf(dbg, "J %lld\n", now_ticks());
     }
@@ -1773,15 +1815,15 @@ static char *crosshair_page(void)
 {
     static const char *const highlights[] = {"No Change", "Color", "Color + Expand"};
     char script[4096]; /* about 40 bytes a setting */
-    int n = snprintf(script, sizeof script, "<script>\nmousefix.colors = {");
+    int n = append(script, sizeof script, 0, "<script>\nmousefix.colors = {");
     Text t;
 
     for (int i = 0; i < 8; i++)
-        n += snprintf(script + n, sizeof script - n, "'%s', ", color_rgb[i]);
-    n += snprintf(script + n, sizeof script - n, "}\n");
+        n = append(script, sizeof script, n, "'%s', ", color_rgb[i]);
+    n = append(script, sizeof script, n, "}\n");
     for (int i = 0; i < S_COUNT; i++)
-        n += snprintf(script + n, sizeof script - n, "mousefix.cfg.%s = %g\n", settings[i].key, SET(i));
-    snprintf(script + n, sizeof script - n, "</script>\n");
+        n = append(script, sizeof script, n, "mousefix.cfg.%s = %g\n", settings[i].key, SET(i));
+    append(script, sizeof script, n, "</script>\n");
     t = page_start(script);
     add(&t, "<options_header>Crosshair (Remastered Graphics only)</options_header>\n"
             "<div id=\"mf_preview\" style=\"position: relative; height: 300dp; margin: 12dp 24dp;\"></div>\n");
@@ -1880,8 +1922,8 @@ static void format_settings(void)
 {
     char *t = cfg_text == cfg_buf[0] ? cfg_buf[1] : cfg_buf[0];
     int n = 0;
-    for (int i = 0; i < S_COUNT && n < (int)sizeof cfg_buf[0]; i++)
-        n += snprintf(t + n, sizeof cfg_buf[0] - n, "%s %g\n", settings[i].key, SET(i));
+    for (int i = 0; i < S_COUNT; i++)
+        n = append(t, sizeof cfg_buf[0], n, "%s %g\n", settings[i].key, i == S_KEYS_SET && keys_unsaved ? 0 : SET(i));
     InterlockedExchangePointer((void *volatile *)&cfg_text, t);
 }
 
@@ -1923,6 +1965,12 @@ static void (*real_sdl_quit)(void);
 /* Stands in for SDL_Quit in the exe's import table: the game's normal quit, on its main thread. */
 static void hook_sdl_quit(void)
 {
+    if (keys_unsaved) { /* the game has written user.bnd by now, its default keys with it */
+        keys_unsaved = 0;
+        format_settings();
+        if (!save_due)
+            save_due = now_ticks();
+    }
     save_when_due(save_due);
     real_sdl_quit();
 }
@@ -2252,7 +2300,8 @@ static int resolve(BYTE *base, int from, int to)
                 if (!(ok = off > -MAX_FIELD && off < MAX_FIELD))
                     log_line("signature %s: offset %ld is not that of a field\n", g->name, (long)off);
             } else {
-                int code = i == SIG_SETUP_INPUT_CALL || i == SIG_CAPTURE_FILTER;
+                int code = i == SIG_SETUP_INPUT_CALL || i == SIG_CAPTURE_FILTER || i == SIG_MODE_MAKE ||
+                           i == SIG_MODE_MAKE_INIT;
                 sig_rva[i] = (DWORD)(insn + g->len + *(INT32 *)(insn + g->disp) - base);
                 if (!(ok = code ? in_code(base, sig_rva[i]) : in_data(base, sig_rva[i])))
                     log_line("signature %s: RVA 0x%lx is not in a %s section\n", g->name, sig_rva[i],
@@ -2277,6 +2326,34 @@ static int flags_ok(void)
     BYTE *climb = sig_at[SIG_CLIMB_STATE];
     return sig_at[SIG_CLIMBING] > climb && sig_at[SIG_CLIMBING] < climb + CLIMB_STATE_LEN &&
            sig_at[SIG_INPUT_LOCK] == sig_at[SIG_CMD_FORWARD];
+}
+
+/* The player mode's layout, as the code that uses it has it: both calls make it with the same function,
+   and the four byte fields the module reads and writes are distinct and inside what is allocated, past
+   the int at +0x24 (the mode number, checked by the movement commands' signatures). */
+static int mode_ok(void)
+{
+    const DWORD f[] = {MODE_JUMP, MODE_SLOW, MODE_FAST, MODE_LEANING};
+
+    if (sig_rva[SIG_MODE_MAKE] != sig_rva[SIG_MODE_MAKE_INIT] || MODE_SIZE > 0x400)
+        return 0;
+    for (size_t i = 0; i < sizeof f / sizeof *f; i++) {
+        if (f[i] < 0x28 || f[i] >= MODE_SIZE)
+            return 0;
+        for (size_t j = 0; j < i; j++)
+            if (f[i] == f[j])
+                return 0;
+    }
+    return 1;
+}
+
+/* Whether the protection of n bytes at p can be made prot (it is put back at once). install and
+   install_options ask this of every place they write to before the first write, so a failure leaves
+   the game as it was instead of half patched. */
+static int can_protect(void *p, size_t n, DWORD prot)
+{
+    DWORD old;
+    return VirtualProtect(p, n, prot, &old) && VirtualProtect(p, n, old, &old);
 }
 
 /* Gameplay options whose command handlers the module wraps: table, name, handler, hook. */
@@ -2323,7 +2400,7 @@ static void skip_movies(void)
         log_line("intro movie not skipped: %s\n", why);
 }
 
-/* The gameplay options; NULL if active, else why not (the mouse patches do not depend on them). Four
+/* The gameplay options; NULL if active, else why not (the mouse patches do not depend on them). Six
    thunks go at thunks. */
 static const char *install_options(BYTE *base, BYTE *thunks)
 {
@@ -2339,7 +2416,7 @@ static const char *install_options(BYTE *base, BYTE *thunks)
     binder_vtbl = (BYTE **)(base + sig_rva[SIG_BINDER_VTBL]);
     bow_vtbl = find_pointers(base, 7, sig_at[SIG_BOW_EQUIPPED], 10, sig_at[SIG_BOW_ABORT], &n);
     if (binder_vtbl[22] != sig_at[SIG_BINDER_ADD] || binder_vtbl[31] != sig_at[SIG_BINDER_FIRST] || !bow_vtbl ||
-        base + sig_rva[SIG_SETUP_INPUT_CALL] != sig_at[SIG_MAIN_CMDS] || !flags_ok())
+        base + sig_rva[SIG_SETUP_INPUT_CALL] != sig_at[SIG_MAIN_CMDS] || !flags_ok() || !mode_ok())
         log_line("vtables: binder [22] RVA 0x%llx, expected 0x%lx; binder [31] RVA 0x%llx, expected 0x%lx; "
                  "%d Bow vtables; input setup at RVA 0x%lx, expected 0x%llx; climb flag at +0x%llx in the "
                  "climb state, input lock in forward: %d\n",
@@ -2347,6 +2424,9 @@ static const char *install_options(BYTE *base, BYTE *thunks)
                  (long long)(binder_vtbl[31] - base), sig_rva[SIG_BINDER_FIRST], n, sig_rva[SIG_SETUP_INPUT_CALL],
                  (long long)(sig_at[SIG_MAIN_CMDS] - base), (long long)(sig_at[SIG_CLIMBING] - sig_at[SIG_CLIMB_STATE]),
                  sig_at[SIG_INPUT_LOCK] == sig_at[SIG_CMD_FORWARD]),
+            log_line("player mode: made at RVAs 0x%lx and 0x%lx, %lu bytes, fields jump +0x%lx, slow +0x%lx, "
+                     "fast +0x%lx, leaning +0x%lx\n", sig_rva[SIG_MODE_MAKE], sig_rva[SIG_MODE_MAKE_INIT], MODE_SIZE,
+                     MODE_JUMP, MODE_SLOW, MODE_FAST, MODE_LEANING),
             differ = 1;
     for (size_t i = 0; i < OPTION_CMDS; i++) {
         slots[i] = command_slot(base + sig_rva[option_cmds[i].table], option_cmds[i].name);
@@ -2357,8 +2437,20 @@ static const char *install_options(BYTE *base, BYTE *thunks)
     }
     if (differ)
         return "game code differs (game updated?), gameplay options off";
+    for (size_t i = 0; i < OPTION_CMDS; i++)
+        if (!can_protect(slots[i], sizeof *slots[i], PAGE_READWRITE))
+            return win_error("VirtualProtect failed on a command table, gameplay options off");
+    {
+        BYTE *code[] = {sig_at[SIG_SETUP_INPUT_CALL], sig_at[SIG_BOW_ZOOM_FN], sig_at[SIG_CLIMB_GRAB],
+                        sig_at[SIG_CAPTURE_FILTER] + CAPTURE_SITE, sig_at[SIG_MODE_MAKE], sig_at[SIG_MODE_MAKE_INIT],
+                        sig_at[SIG_SKIP_LOGOS] + MOVIE_JUMP, sig_at[SIG_SKIP_INTRO] + MOVIE_JUMP};
+        for (size_t i = 0; i < sizeof code / sizeof *code; i++)
+            if (!can_protect(code[i], 10, PAGE_EXECUTE_READWRITE))
+                return win_error("VirtualProtect failed on the game's code, gameplay options off");
+    }
 
     exe = base;
+    make_mode = (void (*)(void))(base + sig_rva[SIG_MODE_MAKE]);
     bow_vtbl_rva = (DWORD)((BYTE *)bow_vtbl - base);
     setup_input = (void (*)(void))(base + sig_rva[SIG_SETUP_INPUT_CALL]);
     config_set = (void (*)(const char *, int, INT64))sig_at[SIG_CONFIG_SET];
@@ -2388,8 +2480,10 @@ static const char *install_options(BYTE *base, BYTE *thunks)
     if ((why = patch_site(sig_at[SIG_SETUP_INPUT_CALL], 5, 0xe8, thunks, (void *)hook_setup_input)) ||
         (why = patch_site(sig_at[SIG_BOW_ZOOM_FN], 7, 0xe9, thunks + 16, (void *)bow_zoom)) ||
         (why = patch_site(sig_at[SIG_CLIMB_GRAB], 6, 0xe9, thunks + 32, (void *)grab_tramp)) ||
-        (why = patch_site(sig_at[SIG_CAPTURE_FILTER] + CAPTURE_SITE, 10, 0xe9, thunks + 48, (void *)capture_tramp)))
-        return why;
+        (why = patch_site(sig_at[SIG_CAPTURE_FILTER] + CAPTURE_SITE, 10, 0xe9, thunks + 48, (void *)capture_tramp)) ||
+        (why = patch_site(sig_at[SIG_MODE_MAKE], 5, 0xe8, thunks + 64, (void *)hook_make_mode)) ||
+        (why = patch_site(sig_at[SIG_MODE_MAKE_INIT], 5, 0xe8, thunks + 80, (void *)hook_make_mode)))
+        return why; /* only a rel32 reach, which install ruled out: the protections were checked above */
     skip_movies();
     return NULL;
 }
@@ -2433,6 +2527,12 @@ static const char *install(void)
     /* patch_site fails only on rel32 reach or VirtualProtect: rule out reach before anything is written */
     if ((ULONG_PTR)(thunks + 0x1000 - base) > 0x7fff0000)
         return "thunks out of rel32 range, nothing patched";
+    if (!can_protect(rml_slots, 2 * sizeof *rml_slots, PAGE_READWRITE) ||
+        !can_protect(raw_slot, sizeof *raw_slot, PAGE_READWRITE))
+        return win_error("VirtualProtect failed on an import or menu table, nothing patched");
+    for (int i = 0; i < SITE_COUNT; i++)
+        if (!can_protect(sig_at[site_sig[i]], site_len[i], PAGE_EXECUTE_READWRITE))
+            return win_error("VirtualProtect failed on a mouse site, nothing patched");
     real_rml_open = (RmlOpenFn)rml_slots[0];
     real_rml_close = (RmlCloseFn)rml_slots[1];
     if (!VirtualProtect(rml_slots, 2 * sizeof *rml_slots, PAGE_READWRITE, &old))
@@ -2559,6 +2659,9 @@ static void log_system(void)
         log_line("dxgi.dll %s\n", log_path(path, text, sizeof text));
     if (GetEnvironmentVariableW(L"THIEF_MOUSEFIX_DXGI", path, MAX_PATH) - 1 < MAX_PATH - 1) /* set by dxgi.dll */
         log_line("dxgi.dll: %s\n", log_path(path, text, sizeof text));
+    /* dxgi.dll could not start the mod and wrote why into this log, which open_log has begun anew since */
+    if (GetEnvironmentVariableW(L"THIEF_MOUSEFIX_LOADER", path, MAX_PATH) - 1 < MAX_PATH - 1)
+        log_line("dxgi.dll did not start the mod: %s\n", log_path(path, text, sizeof text));
 }
 
 /* The engine's IScriptModule: name plus script class iteration; this module has no classes. */

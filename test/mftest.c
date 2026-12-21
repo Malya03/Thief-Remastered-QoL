@@ -1,7 +1,7 @@
 /* SPDX-License-Identifier: MPL-2.0 */
 /* Self-check of thief_mousefix: menu edits, Mod Settings page, settings file, turn scale, bow zoom and
    its sensitivity scaling, the bow draw state, command hooks (toggles, bow cancel, speed tiers, safe
-   detach, a load), the bunny hop, the input set-up, default keys, the key conflict warning and the
+   detach, a load, a mode made at the old address), the bunny hop, the input set-up, default keys, the key conflict warning and the
    startup video skips, against a fake game image. build.sh runs it where it can.
    Build: x86_64-w64-mingw32-gcc -I.. -o mftest.exe mftest.c
    Run in an empty folder, with the stock pages from the game's base.kpf (menu/options_controls.rml,
@@ -58,6 +58,7 @@ static char *fake_forward(char *n, char *v, int x) { (void)n, (void)x; rec("fwd"
 static char *fake_joy(char *n, char *v, int x) { assert(!strcmp(n, "joyforward")); (void)x; rec("joy", v); return NULL; }
 static char *fake_runon(char *n, char *v, int x) { (void)n, (void)x; rec("run", v); return NULL; }
 static void fake_climb_state(void) { rec("state", "-"); }
+static void fake_make_mode(void) { rec("make", "-"); }
 static void fake_climb_break(int obj, int push, int x)
 {
     char v[32];
@@ -234,6 +235,7 @@ int main(int argc, char **argv)
         void **v = find_pointers(base, 7, sig_at[SIG_BOW_EQUIPPED], 10, sig_at[SIG_BOW_ABORT], &n);
         assert(v && (BYTE *)v - base == 0xcc1408);
         assert(bow_pull_ok(base) && base + sig_rva[SIG_SETUP_INPUT_CALL] == sig_at[SIG_MAIN_CMDS] && flags_ok());
+        assert(mode_ok() && *sig_at[SIG_MODE_MAKE] == 0xe8 && *sig_at[SIG_MODE_MAKE_INIT] == 0xe8); /* calls */
         assert(*(const double *)(base + sig_rva[SIG_FOV]) == 1.0);
         assert(((BYTE **)(base + sig_rva[SIG_BINDER_VTBL]))[22] == sig_at[SIG_BINDER_ADD]);
         assert(((BYTE **)(base + sig_rva[SIG_BINDER_VTBL]))[31] == sig_at[SIG_BINDER_FIRST]);
@@ -645,6 +647,32 @@ int main(int argc, char **argv)
         options_frame();
         EXPECT("");
     }
+    /* A load that makes the new mode where the old one was: the address tells nothing, the call that
+       makes it does, and every key the module follows counts as let go. */
+    {
+        char joy[] = "joyforward";
+        make_mode = fake_make_mode;
+        SET(S_CREEP_TOGGLE) = 1;
+        call(hook_forward, "4"), hook_joyforward(joy, "-1", 0), call(hook_runon, "1.0");
+        press(hook_creep, "creepon", 1), press(hook_creep, "creepon", 0);
+        press(hook_use, "use_weapon", 1), press(hook_jump, "jump", 1);
+        zoom_key = 1, keep_block = keep_lean[1] = 1;
+        assert(creeping() && walk_held && run_held && use_down && jump_key);
+        calls[0] = 0;
+        hook_make_mode();
+        EXPECT("make:- ");
+        options_frame();
+        EXPECT("creep:0 ");
+        assert(!creep_on && !walk_held && !run_held && !use_down && !jump_key && !zoom_key && !keep_block &&
+               !keep_use && !keep_creep && !keep_lean[1] && lean_held == -1 && forward_key == 0 && joy_forward == 0);
+        options_frame(); /* told once */
+        EXPECT("");
+        press(hook_use, "use_weapon", 0), press(hook_jump, "jump", 0); /* the keys' own releases still pass */
+        press(hook_creep, "creepon", 1), press(hook_creep, "creepon", 0);
+        EXPECT("use:0 jump:0 creep:1.0 "); /* and the next creep press creeps */
+        press(hook_creep, "creepon", 1), press(hook_creep, "creepon", 0), call(hook_runon, "0");
+        calls[0] = 0;
+    }
     SET(S_SPEED_TIERS) = 0, SET(S_CREEP_TOGGLE) = 0;
 
     /* Default keys: bound once, only where the command has no key and the key is free; binddef always. */
@@ -663,12 +691,27 @@ int main(int argc, char **argv)
         SET(S_KEYS_SET) = 0, save_due = 0;
         set_default_keys(binder);
         assert(!strcmp(key_command(binder, "f"), "+runon") && !key_command(binder, "g") && context == 0);
-        assert(!strcmp(key_command(binder, "t"), "+leanleft") && SET(S_KEYS_SET) == 1 && save_due &&
-               save_due <= now_ticks() + idle_ticks); /* saved soon, not at the quit */
+        assert(!strcmp(key_command(binder, "t"), "+leanleft") && SET(S_KEYS_SET) == 1 && keys_unsaved &&
+               !save_due); /* not saved before the game writes user.bnd */
         assert(!strcmp(bound[bound_index("g")].def, "+mousefix_detach"));
         bound[bound_index("f")].cmd[0] = 0; /* cleared by the player: stays so */
         set_default_keys(binder);
         assert(!key_command(binder, "f"));
+        /* Another setting saved meanwhile, then a crash: the file has the keys as not set, so the next
+           start binds them again; a quit saves that they are. */
+        menu_setting("loot_tracker=1");
+        save_when_due(save_due);
+        keys_unsaved = 0, SET(S_KEYS_SET) = 1; /* the next start */
+        load_settings();
+        assert(SET(S_KEYS_SET) == 0 && SET(S_LOOT) == 1);
+        set_default_keys(binder);
+        assert(keys_unsaved && !save_due);
+        hook_sdl_quit();
+        assert(!keys_unsaved && !save_due);
+        SET(S_KEYS_SET) = 0;
+        load_settings();
+        assert(SET(S_KEYS_SET) == 1);
+        menu_setting("loot_tracker=0");
         save_when_due(save_due);
 
         /* The input set-up: the module's commands before the game's (which reads user.bnd), then the keys. */
@@ -816,6 +859,19 @@ int main(int argc, char **argv)
     EXPECT("use:0 ");
     assert(!aim_latched && SET(S_BOW_AIM_TOGGLE) == 0);
     keep_use = 0;
+    /* The bow put away drawn (a weapon switch): the toggle lets it go, and the sword's attack is its own. */
+    SET(S_BOW_AIM_TOGGLE) = 1;
+    press(hook_use, "use_weapon", 1), press(hook_use, "use_weapon", 0);
+    options_frame(); /* the bow is still out: the draw stays */
+    EXPECT("use:1.0 ");
+    assert(aim_latched && !strcmp(config_log, "mousefix_toggle_state 1 32"));
+    equipped = 0;
+    options_frame();
+    EXPECT("use:0 ");
+    assert(!aim_latched && !keep_use && !strcmp(config_log, "mousefix_toggle_state 1 0"));
+    press(hook_use, "use_weapon", 1), press(hook_use, "use_weapon", 0);
+    EXPECT("use:1.0 use:0 ");
+    equipped = 1, SET(S_BOW_AIM_TOGGLE) = 0;
 
     /* Lean Toggle: press leans, the same key ends it, another key switches at once. */
     SET(S_LEAN_TOGGLE) = 1;
