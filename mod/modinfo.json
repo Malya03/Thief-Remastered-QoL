@@ -2,5 +2,5 @@
 	"title": "Mousefix: exact 1:1 mouse and FOV",
 	"description": "Exact mouse turning: no dropped packets, no per-frame clamp or rounding. Degrees per count = Mouse Sensitivity x 0.022, as in Quake and Source games. Field of View is horizontal at 16:9 (103 = 103 degrees). Both can be typed in Options. Mod Settings (Options > Controls): bow aim, zoom and sensitivity, Block cancels a drawn bow, no sword turn slowdown, Block, Lean and Creep toggles, Auto Bunny Hop, Speed Tiers (Walk or Run by Default), Safe Detach, skip of the startup logos and intro movie, crosshair with a Bow Draw Indicator, speed, Loot and Ghost/Alert HUD. Keyboard Bindings: default keys F, G, T, a warning before a key is taken from another action, no accidental reset from the footer. Tested on Linux (Proton); untested on Windows 11. Needs dxgi.dll and thief_mousefix-windows-x86_64.dll next to Thief1Remastered.exe.",
 	"author": "Gemini, Claude, Malya_03",
-	"version": "3.7.1"
+	"version": "4.0"
 }

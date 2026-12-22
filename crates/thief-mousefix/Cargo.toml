@@ -1,0 +1,20 @@
+# SPDX-License-Identifier: MPL-2.0
+[package]
+name = "thief-mousefix"
+description = "Exact 1:1 mouse turning and gameplay options for Thief: The Dark Project Remastered"
+version.workspace = true
+authors.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish = false
+
+[lib]
+name = "thief_mousefix"
+crate-type = ["cdylib"]
+
+[dependencies]
+mousefix-core = { path = "../mousefix-core" }
+
+[lints]
+workspace = true

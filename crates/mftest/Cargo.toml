@@ -1,0 +1,16 @@
+# SPDX-License-Identifier: MPL-2.0
+[package]
+name = "mftest"
+description = "Self-check of thief_mousefix against the real game exe and the stock menu pages"
+version.workspace = true
+authors.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish = false
+
+[dependencies]
+mousefix-core = { path = "../mousefix-core" }
+
+[lints]
+workspace = true

@@ -1,4 +1,4 @@
-# Thief Remastered QoL (thief_mousefix 3.7.1)
+# Thief Remastered QoL (thief_mousefix 4.0)
 
 Exact 1:1 mouse turning, an Overwatch-style Field of View and a set of quality-of-life options for
 **Thief: The Dark Project Remastered** (Steam, app 4200960). Built and tested on Linux with Proton.
@@ -132,7 +132,7 @@ and horizontal turning match.
 3. If the folder already has a `dxgi.dll` from ReShade or Luma, rename it to `dxgi_reshade.dll`
    first. The mod then chains to it (see [dxgi chaining](#dxgi-chaining-thief_mousefixini)).
 4. Start the game. In **Extras > Mods**, tick **thief_mousefix**, then **Apply**.
-5. Check `thief_mousefix.log` in the game folder: it should say `thief_mousefix 3.7.1: active`.
+5. Check `thief_mousefix.log` in the game folder: it should say `thief_mousefix 4.0: active`.
 
 ### Linux (Proton)
 
@@ -196,11 +196,24 @@ chain=other_dxgi.dll
 
 ## Building
 
+Since 4.0 the mod is written in Rust (3.x was C). The workspace in `crates/`:
+
+- `mousefix-core`: all the logic, in safe Rust and tested on any host: the settings file and the menu's
+  changes, the sensitivity, zoom and FOV math, the menu page edits and the mod's own pages, the
+  signature scanner and the RIP-relative operand decoder, the log's path masking, and the gameplay
+  options as a state machine over a `Game` trait (the game DLL implements it over the game's memory,
+  the tests over a fake).
+- `thief-mousefix`: `thief_mousefix-windows-x86_64.dll`. Safe orchestration (`app.rs`) and one
+  module with unsafe code (`ffi/`: the Win32 calls, typed views of the game's data, the hooks, the
+  assembly trampolines, the patching and the exports), each unsafe block with its `SAFETY:` reason.
+- `dxgi`: `dxgi.dll`, the loader: `no_std`, no C runtime, imports only `KERNEL32.dll`.
+- `mftest`: the self-check of the menu pages, the settings file and the signatures (see Tests).
+
 Requirements:
 
-- `x86_64-w64-mingw32-gcc` (MinGW-w64)
-- `zip`
-- `sh`
+- Rust 1.88 or later (rustup), with the Windows target: `rustup target add x86_64-pc-windows-gnu`
+- MinGW-w64 (`x86_64-w64-mingw32-gcc` links the DLLs, `x86_64-w64-mingw32-objdump` checks them)
+- `zip`, `sh`
 - for the self-checks (see [Tests](#tests)): Wine, Lua 5.1 to 5.4 or LuaJIT, the Squirrel 3 interpreter
   `sq`, and the game: its `Thief1Remastered.exe` and two menu pages from its `base.kpf`
 
@@ -213,26 +226,58 @@ MENU_RML=/path/to/pages GAME_EXE="/path/to/Thief1Remastered.exe" SQ=/path/to/sq 
 The build runs every self-check before it packs anything, and stops if one fails. It also stops if one
 cannot run because something it needs is missing, and lists what. To build without those, for example
 without the game at hand, set `SKIP_TESTS=1`: the build then skips each missing check and says so. A
-check that runs and fails still stops it.
+check that runs and fails still stops it. `cargo clippy` (host and Windows target, warnings denied) and
+`cargo test` on the host always run.
 
 This builds:
 
 - `thief_mousefix-windows-x86_64.dll`: the mod.
-- `dxgi.dll`: the loader. It has no C runtime.
+- `dxgi.dll`: the loader.
 - `thief_mousefix.kpf`: the mod package with the HUD script and crosshair bitmaps.
 - The release archives `release/thief_mousefix.zip` and `release/thief_mousefix-src.zip`. Other files
   in `release/` are not touched.
 
-It stops if the version in `mousefix.c`, `mod/modinfo.json` and this file is not the same.
+It checks with `objdump` that both DLLs import only system DLLs (no MinGW runtime DLLs) and export
+exactly what the game and the loader call. It stops if the version in `crates/mousefix-core/src/lib.rs`,
+`mod/modinfo.json` and this file is not the same.
 
 ### Tests
 
-`test/mftest.c` checks the mod against a fake game image. It covers the menu edits, both settings
-pages, the settings file with defaults, reset and a 3.5 file, the turn scale, bow zoom and its
-sensitivity scaling, the bow draw state, the command hooks (toggles, speed tiers on keys and the
-stick, safe detach, a load with keys held, a load that puts the new player mode at the old address,
-a weapon switch with a toggled bow drawn), the bunny hop, the input set-up, the default keys (saved
-only at the quit), the key conflict warning and the startup video skips.
+`cargo test` runs on any host. `crates/mousefix-core/tests/scenarios.rs` checks the gameplay state
+against a fake game, as 3.x's `mftest.c` did: the settings file with defaults, reset and a 3.5 file,
+the menu's changes, the turn scale, bow zoom and its sensitivity scaling, the bow draw state, the
+command hooks (toggles, speed tiers on keys and the stick, safe detach, a load with keys held, a load
+that puts the new player mode at the old address, a weapon switch with a toggled bow drawn), the bunny
+hop, the input set-up, the default keys (saved only at the quit) and the key conflict warning. The unit
+tests cover the parser, the formatting, the turn rounding, the mouse bookkeeping, the page edits, the
+scanner and the masking.
+
+`cargo test --target x86_64-pc-windows-gnu` runs the Windows side in Wine: the settings file written
+beside and moved over (and at process exit), the log's path masking, and, with `GAME_EXE` set, every
+signature against the game exe as Windows maps it.
+
+`mftest` (`crates/mftest`) edits the two stock menu pages from the game's `base.kpf`, writes the mod's
+pages, checks the settings file and, given the game exe, every signature and the startup video skips.
+The pages are not in this repository. `build.sh` runs `mftest` and then `page_keys.lua` with the pages
+in `test/` (git ignores them there) or in `MENU_RML`. `GAME_EXE` adds the signature check.
+
+To run them by hand, use an empty folder:
+
+```bash
+unzip -j "<game folder>/base.kpf" menu/options_controls.rml menu/options_kbmbinds.rml
+```
+
+```bash
+cargo run --release --manifest-path <repo>/Cargo.toml -p mftest -- options_controls.rml out.rml options_kbmbinds.rml "/path/to/Thief1Remastered.exe"
+```
+
+```bash
+lua <repo>/test/page_keys.lua
+```
+
+`page_keys.lua` checks the menu Lua: the key wrapper, the crosshair preview, and that the
+Crosshair page has its Bow Draw Indicator row and all headers fit on one line. It runs on Lua 5.1 to
+5.4 and LuaJIT.
 
 `test/hud_test.nut` checks the HUD script without the game: the loot count (loot made later, a goal by
 kind, a carried container), the ghost / alert filter (also AIs with nothing to read), that one failing
@@ -245,46 +290,13 @@ its source works (`make` in its folder gives `bin/sq`). `sq` exits with 0 even w
 sq test/hud_test.nut
 ```
 
-`mftest.c` needs Wine and two stock menu pages from the game's `base.kpf`. They are not in this
-repository. `build.sh` runs `mftest.c` and then `page_keys.lua` with the pages in `test/` (git ignores
-them there) or in `MENU_RML`. `GAME_EXE` adds the signature check against the game.
-
-To run them by hand, use an empty folder:
-
-```bash
-unzip -j "<game folder>/base.kpf" menu/options_controls.rml menu/options_kbmbinds.rml
-```
-
-```bash
-x86_64-w64-mingw32-gcc -Wall -Wextra -I<repo> -o mftest.exe <repo>/test/mftest.c
-```
-
-```bash
-wine mftest.exe options_controls.rml out.rml options_kbmbinds.rml
-```
-
-```bash
-lua <repo>/test/page_keys.lua
-```
-
-`page_keys.lua` checks the menu Lua: the key wrapper, the crosshair preview, and that the
-Crosshair page has its Bow Draw Indicator row and all headers fit on one line. It runs on Lua 5.1 to
-5.4 and LuaJIT.
-
-A fifth `mftest.exe` argument, the path to your `Thief1Remastered.exe`, also checks every
-signature against the real game:
-
-```bash
-wine mftest.exe options_controls.rml out.rml options_kbmbinds.rml "Z:/path/to/Thief1Remastered.exe"
-```
-
 ### Signatures
 
-`signatures.inc` holds the byte patterns, with displacements masked, that the mod looks for. It is
-generated by `tools/make_signatures.py` from your own copy of the game:
+`crates/mousefix-core/src/signatures.rs` holds the byte patterns, with displacements masked, that the
+mod looks for. It is generated by `tools/make_signatures.py` from your own copy of the game:
 
 ```bash
-tools/make_signatures.py Thief1Remastered.exe > signatures.inc
+tools/make_signatures.py Thief1Remastered.exe > crates/mousefix-core/src/signatures.rs
 ```
 
 Each signature has at least 12 fixed bytes and must match exactly once in the game's code, overlapping
@@ -303,7 +315,8 @@ After a game update, update the addresses in the script's `SPEC` table and gener
 - The FOV is checked on 16:9 only. Other aspect ratios keep the 16:9 view's height.
 - Made for Steam build 27330325 (December 2026).
 - Built and tested on Linux with Proton only. **Untested on Windows 11** (and on Windows 10), and with
-  ReShade or Luma chained. The mod should work there, but nobody has checked it yet; a
+  ReShade or Luma chained. This holds for the 4.0 Rust rewrite too: its Windows side was tested in Wine
+  and Proton, not on Windows. The mod should work there, but nobody has checked it yet; a
   `thief_mousefix.log` from Windows is welcome (see [Reporting problems](#reporting-problems)).
 
 ## Reporting problems

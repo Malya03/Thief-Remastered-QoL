@@ -1,0 +1,20 @@
+# SPDX-License-Identifier: MPL-2.0
+[package]
+name = "dxgi"
+description = "dxgi.dll for thief_mousefix: starts the mod when the game starts"
+version.workspace = true
+authors.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish = false
+build = "build.rs"
+
+[lib]
+name = "dxgi"
+crate-type = ["cdylib"]
+test = false
+doctest = false
+
+[lints]
+workspace = true
