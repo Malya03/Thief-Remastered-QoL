@@ -16,11 +16,13 @@ arch <- {};     // archetype -> [objs]
 links <- [];    // [kind, from, to, {field -> value}]
 drawn <- [];    // [text, x, y] DrawString calls this frame
 barLines <- []; // y of DrawLine calls this frame
+bitmapsAt <- []; // y of DrawBitmap calls
 itemsAt <- {};  // TOverlay item -> [x, y, w, h]
 nextItem <- 0;
 scans <- 0;     // GetDescendants("Object") calls: loot counts of the whole map
 
 class int_ref { v = 0; function tointeger() { return v; } }
+class string { v = ""; function _tostring() { return v; } }
 class vector { x = 0.0; y = 0.0; z = 0.0; }
 class IDarkOverlayHandler {}
 
@@ -59,6 +61,9 @@ Link <- {
 };
 LinkTools <- { function LinkGetData(l, field) { return ::links[l][3][field]; } };
 function sLink(l) { return {dest = ::links[l][2]}; }
+fmName <- "";
+Version <- { function GetCurrentFM(s) { s.v = ::fmName; } };
+DarkGame <- { function GetCurrentMission() { return 2; } };
 Physics <- { function GetVelocity(obj, v) { v.x = 3.0; v.y = 4.0; } };
 DarkUI <- { function GetHighlightObj() { return 0; } };
 DarkOverlay <- {
@@ -77,7 +82,7 @@ DarkOverlay <- {
 	function UpdateTOverlayAlpha(i, a) {}
 	function DrawTOverlayItem(i) {}
 	function GetBitmap(n) { return 1; }
-	function DrawBitmap(b, x, y) {}
+	function DrawBitmap(b, x, y) { ::bitmapsAt.append(y); }
 };
 
 failures <- 0;
@@ -124,6 +129,7 @@ frames();
 check(shown("Loot left: 75") != null, "loot remaining");
 // A loot goal (visible): met at 50.
 quest.goal_type_0 <- 3;
+quest.goal_visible_0 <- 1;
 quest.goal_loot_0 <- 50;
 quest.total_loot <- 50;
 hud.frame = 0;
@@ -248,8 +254,8 @@ check(shown("5.0") == null && shown("Loot: ") != null && barLines.len() && "Spee
 Physics.GetVelocity = velocity;
 cfg.mousefix_speed = 0;
 
-// A goal of all loot and of gold (VictoryCheck checks each): met only once the gold is found too, also gold
-// in a container the player carries.
+// A goal of all loot and of gold (VictoryCheck checks each): met only once the gold is found too; loot on a
+// body the player carries is not found yet, as in the game's own sum.
 cfg.mousefix_loot = 3;
 quest.goal_gold_0 <- 60;
 hud.lootGoal = null;
@@ -257,13 +263,45 @@ hud.frame = 0;
 frames();
 check(shown("Loot left: 20   Goal: 60") != null, "gold goal not met by other loot");
 links.append(["Contains", 1, 10, {}]);  // 50 gold carried
-props[30] <- {};                        // a carried container, with 50 gold in it
+props[30] <- {};                        // a carried body, with 50 gold on it
 links.append(["Contains", 1, 30, {}]);
 links.append(["Contains", 30, 14, {}]);
 hud.frame = 0;
 frames();
-check(hud.lootBy[1] == 100 && hud.lootBy[0] == 125, "loot in a carried container counted");
-check(shown("Loot left: 20   Goal met") != null, "gold goal met");
+check(hud.lootBy[1] == 50 && hud.lootBy[0] == 75, "loot on a carried body not counted");
+check(shown("Loot left: 20   Goal: 60") != null, "gold goal not met by it");
+links.append(["Contains", 1, 14, {}]);  // taken off the body
+hud.frame = 0;
+frames();
+check(hud.lootBy[1] == 100 && shown("Loot left: 20   Goal met") != null, "gold goal met");
+
+// Goals: the original missions' own (no goal_type), and only those of this difficulty even if made visible.
+quest.goal_type_0 = 0;
+quest.difficulty <- 2;
+quest.goal_visible_2 <- 0; // Lord Bafford's Manor on Expert: 350 is for Hard
+quest.goal_visible_4 <- 1;
+check(hud.Goal()[0] == 700, "loot goal of an original mission");
+fmName = "somefm";
+check(hud.Goal()[0] == 0, "not in a fan mission");
+fmName = "";
+quest.goal_visible_4 = 0;
+foreach (n, v in {goal_type_6 = 3, goal_visible_6 = 1, goal_loot_6 = 700, goal_max_diff_6 = 0,
+	goal_type_7 = 3, goal_visible_7 = 1, goal_loot_7 = 1500, goal_min_diff_7 = 1, goal_max_diff_7 = 1,
+	goal_type_8 = 3, goal_visible_8 = 1, goal_loot_8 = 2000, goal_min_diff_8 = 2})
+	quest[n] <- v;
+foreach (d, want in [700, 1500, 2000]) {
+	quest.difficulty = d;
+	check(hud.Goal()[0] == want, "loot goal of difficulty " + d);
+}
+
+// A long bracket: its bars are drawn whole, from more than one of the 32 units high bitmaps.
+cfg.mousefix_crosshair = 8;
+cfg.mousefix_ch_thickness <- 2;
+hud.frame = 0;
+frames();
+bitmapsAt = [];
+hud.DrawTOverlay();
+check(bitmapsAt.find(32) != null, "long crosshair bars drawn whole");
 
 if (failures)
 	throw failures + " HUD check(s) failed";

@@ -6,10 +6,10 @@
 use core::cell::UnsafeCell;
 use core::ffi::{c_char, c_void, CStr};
 use core::ptr;
-use core::sync::atomic::{AtomicI32, AtomicUsize};
+use core::sync::atomic::{AtomicBool, AtomicI32, AtomicI64, AtomicUsize, Ordering};
 use std::sync::Mutex;
 
-use mousefix_core::gameplay::{Cmd, Game, Route};
+use mousefix_core::gameplay::{Cmd, Game, ModeField, Route};
 use mousefix_core::menu::Page;
 
 use super::game::{CmdFn, Live, MenuFile, MsvcString, CORE};
@@ -24,6 +24,12 @@ pub static CAPTURE_BIND: AtomicUsize = AtomicUsize::new(0);
 pub static CAPTURE_END: AtomicUsize = AtomicUsize::new(0);
 /// The capture's wait, for a key capture_key holds back.
 pub static CAPTURE_KEEP: AtomicUsize = AtomicUsize::new(0);
+/// Safe Detach: the object that is to grab no rope or ladder (0: none) until the tick below.
+pub static REGRAB_OBJ: AtomicI32 = AtomicI32::new(0);
+/// See [`REGRAB_OBJ`]. Both on the game's main thread only.
+pub static REGRAB_UNTIL: AtomicI64 = AtomicI64::new(0);
+/// Whether a hop that is to grab no ledge is being made (`Game::hop`).
+pub static HOP_FLAT: AtomicBool = AtomicBool::new(false);
 /// The key's name, from rbp.
 pub static CAPTURE_NAME: AtomicI32 = AtomicI32::new(0);
 /// The modifiers held, from r15.
@@ -230,10 +236,18 @@ extern "C" fn turn_units(yaw: f32, pitch: f32, out: *mut i32) {
     unsafe { out.wrapping_add(1).write(u1) };
 }
 
-/// From grab_tramp: whether the climb grab check is to find nothing for obj.
-extern "C" fn grab_blocked(obj: i32) -> i32 {
-    let now = super::sys::now_ticks();
-    i32::from(with_state(|st, _| st.grab_blocked(now, obj)).unwrap_or(false))
+/// From grab_tramp: whether the climb grab check is to find nothing for obj. Not through the state, which
+/// is taken when the game's jump handler checks.
+pub extern "C" fn grab_blocked(obj: i32) -> i32 {
+    if HOP_FLAT.load(Ordering::Relaxed) {
+        // The jump handler has set jump held and checks for a ledge next, right after this check.
+        Live.set_mode_field(ModeField::Jump, 0);
+    }
+    i32::from(
+        obj != 0
+            && obj == REGRAB_OBJ.load(Ordering::Relaxed)
+            && super::sys::now_ticks() < REGRAB_UNTIL.load(Ordering::Relaxed),
+    )
 }
 
 /// From capture_tramp: whether the capture is to ignore the key and wait on.

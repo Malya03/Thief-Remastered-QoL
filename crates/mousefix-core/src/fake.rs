@@ -28,6 +28,10 @@ pub struct FakeGame {
     pub bow_zoom_on: bool,
     pub input_lock: bool,
     pub climbing: bool,
+    /// Whether the last hop could grab a ledge.
+    pub hop_mantles: bool,
+    /// block_grab's object and tick.
+    pub no_grab: (i32, i64),
     pub creep_held: bool,
     pub head_speed: i32,
     pub cam: Option<f32>,
@@ -164,6 +168,10 @@ impl Game for FakeGame {
         }
         0
     }
+    fn hop(&mut self, flat: bool) {
+        self.call(Cmd::Jump, "1.0", 1);
+        self.hop_mantles = !flat;
+    }
     fn flag(&mut self, f: Flag) -> bool {
         match f {
             Flag::BowAttack => self.bow_attack,
@@ -205,6 +213,9 @@ impl Game for FakeGame {
     }
     fn climb_break(&mut self, obj: i32) {
         self.rec("break", &format!("{obj},0,0"));
+    }
+    fn block_grab(&mut self, obj: i32, until: i64) {
+        self.no_grab = (obj, until);
     }
     fn on_ground(&mut self, obj: i32) -> bool {
         assert_eq!(obj, 5);

@@ -5,6 +5,7 @@
 use core::ffi::{c_char, c_void, CStr};
 use core::marker::PhantomData;
 use core::ptr;
+use core::sync::atomic::Ordering;
 use std::ffi::CString;
 use std::sync::OnceLock;
 
@@ -13,6 +14,7 @@ use mousefix_core::pe::{Headers, Image};
 use mousefix_core::sig::{Found, OPTION_CMDS};
 use mousefix_core::signatures::Sig;
 
+use super::hooks;
 use super::sys::{self, func};
 use crate::app;
 
@@ -442,6 +444,12 @@ impl Game for Live {
         r.expose_provenance()
     }
 
+    fn hop(&mut self, flat: bool) {
+        hooks::HOP_FLAT.store(flat, Ordering::Relaxed);
+        self.call(Cmd::Jump, "1.0", 1);
+        hooks::HOP_FLAT.store(false, Ordering::Relaxed);
+    }
+
     fn flag(&mut self, f: Flag) -> bool {
         opts().and_then(|o| o.flags.get(flag_index(f))).is_some_and(|v| v.get() != 0)
     }
@@ -488,6 +496,11 @@ impl Game for Live {
             // SAFETY: the climb break (obj, push, x); push 0 lets go without the jump-off.
             unsafe { (o.climb_break)(obj, 0, 0) };
         }
+    }
+
+    fn block_grab(&mut self, obj: i32, until: i64) {
+        hooks::REGRAB_UNTIL.store(until, Ordering::Relaxed);
+        hooks::REGRAB_OBJ.store(obj, Ordering::Relaxed);
     }
 
     fn on_ground(&mut self, obj: i32) -> bool {

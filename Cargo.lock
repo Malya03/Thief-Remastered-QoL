@@ -4,22 +4,22 @@ version = 4
 
 [[package]]
 name = "dxgi"
-version = "4.0.0"
+version = "4.0.1"
 
 [[package]]
 name = "mftest"
-version = "4.0.0"
+version = "4.0.1"
 dependencies = [
  "mousefix-core",
 ]
 
 [[package]]
 name = "mousefix-core"
-version = "4.0.0"
+version = "4.0.1"
 
 [[package]]
 name = "thief-mousefix"
-version = "4.0.0"
+version = "4.0.1"
 dependencies = [
  "mousefix-core",
 ]

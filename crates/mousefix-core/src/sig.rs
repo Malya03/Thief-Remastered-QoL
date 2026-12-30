@@ -371,15 +371,13 @@ pub fn find_pointers(
     let (mut hit, mut n) = (None, 0);
     let reach = a.max(b);
     for s in hdr.data() {
-        let slots = s.vsize / 8;
-        let last = slots.saturating_sub(reach); // C: p + b < end
-        chunks(img, s.va, last.saturating_mul(8), reach.saturating_add(1).saturating_mul(8), &mut |va, bytes| {
+        chunks(img, s.va, s.vsize / 8 * 8, reach.saturating_mul(8), &mut |va, bytes| {
             let ptrs: Vec<u64> =
                 bytes.as_chunks::<8>().0.iter().map(|c| u64::from_le_bytes(*c)).collect();
             let first = (va - s.va) / 8;
             for (i, w) in ptrs.windows(usize::try_from(reach).unwrap_or(0) + 1).enumerate() {
                 let p = first.saturating_add(u32::try_from(i).unwrap_or(u32::MAX));
-                if p >= last || u32::try_from(i).unwrap_or(u32::MAX) >= (1 << 20) / 8 {
+                if u32::try_from(i).unwrap_or(u32::MAX) >= (1 << 20) / 8 {
                     break;
                 }
                 let slot = |k: u32| w.get(usize::try_from(k).unwrap_or(usize::MAX)).copied();
@@ -565,6 +563,21 @@ pub fn site_patch(site: u64, len: usize, op: u8, thunk: u64) -> Option<Vec<u8>> 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::pe::{RawFile, Section, SCN_READ};
+
+    #[test]
+    fn pointers_up_to_the_end_of_a_section() {
+        let section = Section { name: *b".rdata\0\0", va: 0, vsize: 32 * 8, raw_ptr: 0, raw_size: 0, characteristics: SCN_READ };
+        let hdr = Headers {
+            image_base: 0, size_of_image: 32 * 8, size_of_headers: 0, time_stamp: 0, imports: (0, 0), relocs: (0, 0),
+            sections: vec![section],
+        };
+        for at in 0..=21u32 { // the table's slot 10 is the section's last at 21
+            let mem: Vec<u8> =
+                (0..32).flat_map(|i| u64::to_le_bytes(if i == at + 7 { 7 } else if i == at + 10 { 10 } else { 0 })).collect();
+            assert_eq!(find_pointers(&RawFile(&mem), &hdr, 7, 7, 10, Some(10)), (Some(at * 8), 1), "slot {at}");
+        }
+    }
 
     #[test]
     fn every_signature_parses() {

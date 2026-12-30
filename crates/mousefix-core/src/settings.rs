@@ -195,10 +195,11 @@ impl Settings {
     }
 
     /// thief_mousefix.cfg's lines: each valid one sets its setting; returns what the log says of the others
-    /// (unknown key, value out of range, too long). Text after the number is ignored, as sscanf did.
+    /// (unknown key, value out of range, too long). Text after the number is ignored, as sscanf did, and so
+    /// is the byte order mark some editors put first.
     pub fn load_cfg(&mut self, text: &str) -> Vec<String> {
         let mut ignored = Vec::new();
-        for line in text.split_inclusive('\n') {
+        for line in text.trim_start_matches('\u{feff}').split_inclusive('\n') {
             let body = line.trim_end_matches('\n').trim_end_matches('\r');
             if body.len() >= CFG_LINE_MAX && line.ends_with('\n') || body.len() > CFG_LINE_MAX {
                 ignored.push(format!("thief_mousefix.cfg: ignored a line over {} characters", CFG_LINE_MAX - 1));
@@ -321,6 +322,8 @@ mod tests {
         assert_eq!((s.get(Setting::BowAim), s.get(Setting::Loot), s.get(Setting::ZoomMax)), (1.0, 1.0, 2.75));
         assert_eq!(s.get(Setting::HudPos), 0.0);
         let mut s = Settings::default();
+        assert!(s.load_cfg("\u{feff}bow_aim_sensitivity 0.75\n").is_empty()); // Notepad's UTF-8 with BOM
+        assert_eq!(s.get(Setting::BowAim), 0.75);
         s.load_cfg("crosshair 3trailing\n"); // sscanf's %lf stops at the text
         assert_eq!(s.get(Setting::Crosshair), 3.0);
         assert!(Settings::default().summary().starts_with("bow_aim_sensitivity 0.25, bow_aim_toggle 0, "));

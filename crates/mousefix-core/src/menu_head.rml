@@ -1,0 +1,212 @@
+<style>
+input.mousefix_value { display: block; width: 90dp; height: 40dp; margin-top: 16dp; margin-right: 12dp; border: 1dp var(--button-color); border-radius: 8dp; color: var(--widget-color); text-align: center; line-height: 40dp; cursor: text; }
+input.mousefix_value:focus { border-color: var(--button-focus-color); }
+</style>
+<script>
+mousefix = {}
+function mousefix.text(v)
+    return (string.format('%.3f', v):gsub('%.?0+$', ''))
+end
+function mousefix.slider(field)
+    return field.owner_document:GetElementById(field:GetAttribute('data-slider'))
+end
+function mousefix.log(text)
+    pcall(function() Log.Message(Log.logtype.always, 'thief_mousefix: ' .. text) end)
+end
+function mousefix.focus(field)
+    mousefix.fresh = true
+    mousefix.log(field:GetAttribute('data-slider') .. ' field focused')
+    local doc = field.owner_document
+    if doc:HasAttribute('data-mousefix') then return end
+    doc:SetAttribute('data-mousefix', '1')
+    doc:AddEventListener('click', function(event)
+        local target = event.target_element
+        if target and target:IsClassSet('mousefix_value') then
+            event:StopPropagation()
+            if mousefix.fresh then
+                mousefix.fresh = false
+                Element.As.ElementFormControlInput(target):Select()
+            end
+        end
+    end, true)
+end
+function mousefix.apply(field)
+    mousefix.fresh = false
+    local slider = mousefix.slider(field)
+    local typed = tostring(field:GetAttribute('value'))
+    local v = tonumber((string.gsub(typed, ',', '.')))
+    if v then
+        if string.find(field:GetAttribute('data-slider'), '^mf_') and tonumber(slider:GetAttribute('step')) % 1 == 0 then
+            v = math.floor(v + 0.5)
+        end
+        v = math.max(tonumber(slider:GetAttribute('min')), math.min(tonumber(slider:GetAttribute('max')), v))
+        slider:SetAttribute('value', mousefix.text(v))
+    else
+        v = tonumber(slider:GetAttribute('value'))
+    end
+    field:SetAttribute('value', mousefix.text(v))
+    mousefix.log(field:GetAttribute('data-slider') .. ': typed ' .. typed .. ', slider ' .. tostring(slider:GetAttribute('value')))
+end
+function mousefix.key(event, field)
+    local key = event.parameters['key_identifier']
+    if key == rmlui.key_identifier['RETURN'] or key == rmlui.key_identifier['NUMPADENTER'] then
+        field:Blur()
+    elseif key == rmlui.key_identifier['ESCAPE'] then
+        field:SetAttribute('value', mousefix.text(tonumber(mousefix.slider(field):GetAttribute('value'))))
+        field:Blur()
+    end
+    event:StopPropagation()
+end
+function mousefix.set(event, control, key)
+    local v = event.parameters['value']
+    if v == nil then v = control:GetAttribute('value') end
+    if v == true then v = 1 elseif v == false then v = 0 end
+    v = tonumber(v)
+    if not v then
+        mousefix.log(key .. ': no value')
+        return
+    end
+    local text = mousefix.text(v)
+    local doc = control.owner_document
+    mousefix.cfg[key] = v
+    mousefix.preview(doc)
+    local field = doc:GetElementById(control:GetAttribute('id') .. '_value')
+    if field then field:SetAttribute('value', text) end
+    local ok, err = pcall(function()
+        local context = doc.context or rmlui.contexts[0]
+        context:LoadDocument('thief_mousefix:' .. key .. '=' .. text)
+    end)
+    mousefix.log(key .. ' ' .. text .. (ok and '' or ', not sent: ' .. tostring(err)))
+end
+function mousefix.reset(element)
+    local ok, err = pcall(function()
+        local context = element.owner_document.context or rmlui.contexts[0]
+        context:LoadDocument('thief_mousefix:reset=1')
+    end)
+    mousefix.log('reset' .. (ok and '' or ', not sent: ' .. tostring(err)))
+    if ok then kex.swap_menu('options_mousefix.rml') end
+end
+mousefix.cfg = {}
+function mousefix.shape(c, hl)
+    local st, s, g, t, o = c.crosshair, c.crosshair_size, c.crosshair_gap, c.crosshair_thickness, c.crosshair_outline
+    local d, grow = c.crosshair_dot_size, 0
+    local sh = {rects = {}, lines = {}, rings = {}, orects = {}, orings = {}}
+    if hl and c.crosshair_highlight == 2 then grow = 2 end
+    g = g + grow
+    if d == 0 then d = math.max(t, 1) end
+    local function bar(x0, y0, x1, y1)
+        if t == 0 then table.insert(sh.lines, {x0, y0, x1, y1})
+        elseif y0 == y1 then table.insert(sh.rects, {x0, y0, x1 - x0, t})
+        else table.insert(sh.rects, {x0, y0, t, y1 - y0}) end
+    end
+    local m = -math.floor(t / 2)
+    if st == 2 or st == 3 or st == 6 or st == 7 then
+        bar(m + t + g, m, m + t + g + s, m)
+        bar(m - g - s, m, m - g, m)
+        bar(m, m + t + g, m, m + t + g + s)
+        if st == 2 or st == 3 then bar(m, m - g - s, m, m - g) end
+    elseif st == 4 or st == 5 then
+        table.insert(sh.rings, s + grow)
+    elseif st == 8 then
+        local l = math.max(1, math.floor(s / 3))
+        bar(-g - t, -s, -g - t, s + t)
+        bar(-g - t, -s, -g + l, -s)
+        bar(-g - t, s, -g + l, s)
+        bar(g, -s, g, s + t)
+        bar(g - l, -s, g + t, -s)
+        bar(g - l, s, g + t, s)
+    end
+    if st == 1 or st == 3 or st == 5 or st == 7 then
+        local h = -math.floor(d / 2)
+        table.insert(sh.rects, {h, h, d, d})
+    end
+    if o == 0 then return sh end
+    for _, q in ipairs(sh.rects) do table.insert(sh.orects, {q[1] - o, q[2] - o, q[3] + 2 * o, q[4] + 2 * o}) end
+    for _, q in ipairs(sh.lines) do
+        table.insert(sh.orects, {math.min(q[1], q[3]) - o, math.min(q[2], q[4]) - o,
+            math.abs(q[3] - q[1]) + 2 * o + 1, math.abs(q[4] - q[2]) + 2 * o + 1})
+    end
+    for _, r in ipairs(sh.rings) do
+        for j = 1, o do
+            if r - j > 0 then table.insert(sh.orings, r - j) end
+            table.insert(sh.orings, r + j)
+        end
+    end
+    return sh
+end
+function mousefix.div(doc, parent, x, y, w, h, bg)
+    local e = parent:AppendChild(doc:CreateElement('div'))
+    e.style.position = 'absolute'
+    e.style.left = x .. 'px'
+    e.style.top = y .. 'px'
+    e.style.width = w .. 'px'
+    e.style.height = h .. 'px'
+    if bg then e.style['background-color'] = bg end
+    return e
+end
+function mousefix.preview(doc)
+    local box = doc:GetElementById('mf_preview')
+    if not box then return end
+    local ok, err = pcall(function()
+        local c, k, size = mousefix.cfg, 3, 80
+        pcall(function() k = doc.context.dimensions.y / 480 end)
+        local w = math.floor(size * k + 0.5)
+        local half = math.floor(w / 2)
+        local function p(u) return half + math.floor(u * k + 0.5) end
+        box.inner_rml = ''
+        box.style.height = (w + 48) .. 'px'
+        for n = 0, 1 do
+            local hl = n == 1
+            local col = mousefix.colors[c.crosshair_color + 1]
+            if hl and c.crosshair_highlight ~= 0 then col = mousefix.colors[c.crosshair_highlight_color + 1] end
+            local x = n * (w + 32)
+            local frame = mousefix.div(doc, box, x, 0, w, w, '#1c1c1c')
+            mousefix.div(doc, frame, half, 0, w - half, w, '#b4b4b4')
+            local cap = mousefix.div(doc, box, x, w + 6, w, 36)
+            cap.style.color = '#c8c8c8'
+            cap.style['text-align'] = 'center'
+            cap.inner_rml = hl and 'Highlighted' or 'Idle'
+            if c.crosshair == 0 then cap.inner_rml = 'Original: the game' .. string.char(39) .. 's own' end
+            local layer = mousefix.div(doc, frame, 0, 0, w, w)
+            layer.style.opacity = tostring(c.crosshair_opacity / 100)
+            local sh = mousefix.shape(c, hl)
+            local function rect(q, color)
+                mousefix.div(doc, layer, p(q[1]), p(q[2]), p(q[1] + q[3]) - p(q[1]), p(q[2] + q[4]) - p(q[2]), color)
+            end
+            local function ring(r, color)
+                local e = mousefix.div(doc, layer, p(-r), p(-r), p(r) - p(-r), p(r) - p(-r))
+                e.style.border = '1px ' .. color
+                e.style['border-radius'] = math.floor(r * k + 0.5) .. 'px'
+            end
+            for _, q in ipairs(sh.orects) do rect(q, '#000000') end
+            for _, r in ipairs(sh.orings) do ring(r, '#000000') end
+            for _, r in ipairs(sh.rings) do ring(r, col) end
+            for _, q in ipairs(sh.lines) do
+                mousefix.div(doc, layer, p(q[1]), p(q[2]), p(q[3]) - p(q[1]) + 1, p(q[4]) - p(q[2]) + 1, col)
+            end
+            for _, q in ipairs(sh.rects) do rect(q, col) end
+        end
+    end)
+    if not ok then mousefix.log('preview: ' .. tostring(err)) end
+end
+function mousefix.page()
+    if not (options and options.on_keydown) then return end
+    local show = options.mousefix_show or options.on_show
+    options.mousefix_show = show
+    function options.on_show(doc)
+        if show then show(doc) end
+        mousefix.preview(doc)
+    end
+    local stock = options.mousefix_stock or options.on_keydown
+    options.mousefix_stock = stock
+    function options.on_keydown(event)
+        local key = event.parameters['key_identifier']
+        if (key == rmlui.key_identifier['BACK'] or key == rmlui.key_identifier['JOY_FACE_UP']) and (string.find(kex.get_document_path() or '', 'options_mousefix.rml', 1, true) or string.find(kex.get_document_path() or '', 'options_crosshair.rml', 1, true)) then
+            mousefix.log('Revert key ignored on a thief_mousefix page')
+            return
+        end
+        return stock(event)
+    end
+end
+mousefix.page()
+</script>

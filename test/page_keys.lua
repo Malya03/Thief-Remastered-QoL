@@ -105,5 +105,20 @@ end
 set('crosshair', 4)
 local ring = parts(0)[1]
 assert(ring.style.border == '1px #969696' and ring.style['border-radius'] == '12px')
+
+-- A number typed into a value box: rounded where the setting takes whole numbers only, kept elsewhere.
+local function typed(id, step, value)
+    local slider, field = {id = id, min = '1', max = '20', step = step, value = '7'}, {['data-slider'] = id, value = value}
+    for _, e in ipairs({slider, field}) do
+        function e:GetAttribute(name) return self[name] end
+        function e:SetAttribute(name, v) self[name] = v end
+    end
+    field.owner_document = {GetElementById = function(_, name) return name == id and slider or nil end}
+    mousefix.apply(field)
+    assert(slider.value == field.value)
+    return field.value
+end
+assert(typed('mf_crosshair_size', '1', '4.5') == '5' and typed('mf_crosshair_size', '1', '99') == '20')
+assert(typed('mf_bow_zoom_max', '0.25', '2,75') == '2.75' and typed('fov', '1', '10.5') == '10.5')
 for _, line in ipairs(logged) do assert(not line:find('preview:'), line) end
 print('page key checks passed')

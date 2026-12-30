@@ -117,6 +117,9 @@ pub struct BindRow {
 pub trait Game {
     /// Calls the game's handler of `cmd` ("+cmd" bind: "1.0" on press, "0" on release); its result.
     fn call(&mut self, cmd: Cmd, val: &str, x: i32) -> usize;
+    /// Jumps as [`Cmd::Jump`] pressed does. `flat`: grabbing no ledge, not even one the player already stands
+    /// at, which the game checks inside that jump.
+    fn hop(&mut self, flat: bool);
     /// An int of the game's.
     fn flag(&mut self, f: Flag) -> bool;
     /// The player object, 0 if none.
@@ -137,6 +140,9 @@ pub trait Game {
     fn climb_state(&mut self);
     /// Lets go of a rope or ladder without the jump-off.
     fn climb_break(&mut self, obj: i32);
+    /// No rope or ladder grab for `obj` until tick `until`. Kept outside [`State`]: the jump handler, called
+    /// with the state taken, runs the grab check too.
+    fn block_grab(&mut self, obj: i32, until: i64);
     /// Whether the object stands on something.
     fn on_ground(&mut self, obj: i32) -> bool;
     /// Sets a Dark config variable (an int) for the HUD script.
@@ -251,8 +257,6 @@ pub struct State {
     creep_on: bool,
     forward_key: f64,
     joy_forward: f64,
-    regrab_obj: i32,
-    regrab_until: i64,
     block_latched: bool,
     aim_latched: bool,
     lean_held: Option<usize>,
@@ -301,8 +305,6 @@ impl State {
             creep_on: false,
             forward_key: 0.0,
             joy_forward: 0.0,
-            regrab_obj: 0,
-            regrab_until: 0,
             block_latched: false,
             aim_latched: false,
             lean_held: None,
@@ -489,7 +491,13 @@ impl State {
         (self.keep_block, self.keep_use, self.keep_creep, self.keep_lean) = (false, false, false, [false; 3]);
         (self.zoom_key, self.jump_key) = (false, false);
         self.lean_held = None; // the new mode does not lean
+        (self.block_latched, self.aim_latched) = (false, false); // nor block or draw, with the weapon still out
         (self.forward_key, self.joy_forward) = (0.0, 0.0);
+        // The game saves the camera's zoom but loads with the bow put away: made zoomed in, a save would stay
+        // so until the next shot.
+        if g.camera_zoom().is_some_and(|z| z > 1.0) {
+            g.set_camera_zoom(1.0);
+        }
     }
 
     /// Stands in for the two calls that make the player's mode: a load, a new mission.
@@ -606,16 +614,10 @@ impl State {
         if !g.flag(Flag::Climbing) {
             return;
         }
-        self.regrab_obj = player;
-        self.regrab_until = g.now_ticks() + self.idle_ticks * REGRAB_MS / 1000;
+        let until = g.now_ticks() + self.idle_ticks * REGRAB_MS / 1000;
+        g.block_grab(player, until);
         g.climb_break(player);
         g.log("safe detach from a rope or ladder");
-    }
-
-    /// Whether the climb grab check is to find nothing for `obj` at tick `now`.
-    #[must_use]
-    pub fn grab_blocked(&self, now: i64, obj: i32) -> bool {
-        obj != 0 && obj == self.regrab_obj && now < self.regrab_until
     }
 
     fn key_command(g: &mut impl Game, key: &str) -> Option<String> {
@@ -872,8 +874,9 @@ impl State {
         }
         if self.airborne {
             self.airborne = false;
-            g.call(Cmd::Jump, DOWN, 1); // landed with jump held: jump again
-            if !self.on(S::BhopMantle) && g.mode().is_some() {
+            let flat = !self.on(S::BhopMantle);
+            g.hop(flat); // landed with jump held: jump again
+            if flat && g.mode().is_some() {
                 g.set_mode_field(ModeField::Jump, 0); // jump is not held as far as mantling goes
             }
             let t = g.now_ticks();
@@ -1082,11 +1085,6 @@ impl State {
         if let Some(k) = self.keep_lean.get_mut(1) {
             *k = keep_lean_right;
         }
-    }
-
-    /// For tests: Safe Detach's block ends now.
-    pub fn end_regrab(&mut self, now: i64) {
-        self.regrab_until = now - 1;
     }
 
     /// For tests: drops the turn's remainder.

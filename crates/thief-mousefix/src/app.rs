@@ -5,11 +5,12 @@
 //!
 //! Every hook runs on the game's main thread, except the raw input hook, on SDL's input thread, which
 //! takes only [`MOUSE`]. A hook that finds [`MOD`] taken was called from inside another one (a game
-//! function the mod calls, calling a hooked one): it does what the game would without the mod.
+//! function the mod calls, calling a hooked one): it does what the game would without the mod. The climb
+//! grab check, which the game's jump makes, reads atomics instead (`hooks::REGRAB_OBJ`).
 
 use std::fs::{self, File};
-use std::io::Write;
-use std::path::PathBuf;
+use std::io::{ErrorKind, Write};
+use std::path::{Path, PathBuf};
 use std::sync::{Mutex, MutexGuard, OnceLock};
 
 use mousefix_core::gameplay::State;
@@ -167,13 +168,13 @@ pub fn start(started_by: &str) -> &'static str {
 }
 
 fn start_once(started_by: &str) -> &'static str {
-    open_log();
+    let dir = open_log();
     let d = ffi::local_time();
     log(&format!("thief_mousefix {VERSION} started by {started_by}, {:04}-{:02}-{:02}", d.year, d.month, d.day));
     log_system();
     let freq = ffi::ticks_per_second();
     let mut st = State::new(freq);
-    let text = CFG.get().and_then(|(cfg, _)| fs::read(cfg).ok()).map(|b| String::from_utf8_lossy(&b).into_owned());
+    let text = dir.as_deref().and_then(read_cfg);
     st.load_settings(&mut Live, text.as_deref());
     let skips = (st.settings.on(Setting::SkipLogos), st.settings.on(Setting::SkipIntro));
     if let Some(mut m) = lock(&MOD) {
@@ -203,16 +204,32 @@ fn start_once(started_by: &str) -> &'static str {
 }
 
 /// The engine's own log needs monolog enabled, so the mod writes thief_mousefix.log next to this DLL,
-/// anew each run. thief_mousefix.cfg goes there too.
-fn open_log() {
+/// anew each run. thief_mousefix.cfg goes there too: returns the folder.
+fn open_log() -> Option<PathBuf> {
     let Some(dir) = ffi::own_path().and_then(|p| p.parent().map(PathBuf::from)) else {
         ffi::debug_string("thief_mousefix: could not get the DLL's path: no log, no thief_mousefix.cfg\n");
-        return;
+        return None;
     };
-    let _ = CFG.set((dir.join("thief_mousefix.cfg"), dir.join("thief_mousefix.cfg.new")));
     if let (Ok(f), Some(mut l)) = (File::create(dir.join("thief_mousefix.log")), lock(&LOG)) {
         *l = Some(f);
     }
+    Some(dir)
+}
+
+/// thief_mousefix.cfg in `dir`, if there is one. One that is there but cannot be read (locked, no access)
+/// is left alone: default settings for this run, and nothing saved over it.
+fn read_cfg(dir: &Path) -> Option<String> {
+    let cfg = dir.join("thief_mousefix.cfg");
+    let text = match fs::read(&cfg) {
+        Ok(b) => Some(String::from_utf8_lossy(&b).into_owned()),
+        Err(e) if e.kind() == ErrorKind::NotFound => None,
+        Err(e) => {
+            log(&format!("thief_mousefix.cfg cannot be read ({e}): default settings, no changes saved"));
+            return None;
+        }
+    };
+    let _ = CFG.set((cfg, dir.join("thief_mousefix.cfg.new")));
+    text
 }
 
 /// What the mod runs on: Windows (or Wine) version, the game exe's build, SDL, and which dxgi.dll the
@@ -282,7 +299,10 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("thief_mousefix_test_{}", std::process::id()));
         fs::create_dir_all(&dir).unwrap();
         let (cfg, tmp) = (dir.join("thief_mousefix.cfg"), dir.join("thief_mousefix.cfg.new"));
-        CFG.set((cfg.clone(), tmp.clone())).unwrap();
+        fs::create_dir(&cfg).unwrap(); // there, but not to be read as a file
+        assert!(read_cfg(&dir).is_none() && !write_cfg("crosshair 1\n") && cfg.is_dir());
+        fs::remove_dir(&cfg).unwrap();
+        assert!(read_cfg(&dir).is_none()); // none yet: this run's is written there
         assert!(write_cfg("bow_aim_sensitivity 1\n"));
         assert!(write_cfg("bow_aim_sensitivity 0.5\ncrosshair 2\n"));
         assert_eq!(fs::read_to_string(&cfg).unwrap(), "bow_aim_sensitivity 0.5\ncrosshair 2\n");

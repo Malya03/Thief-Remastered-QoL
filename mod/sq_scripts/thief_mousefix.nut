@@ -34,6 +34,18 @@ class MousefixHud extends IDarkOverlayHandler
 	lootGot = 0; // loot found, counted every 15 frames
 	lootBy = null; // loot found by kind, as Carried gives it: [all, gold, gems, goods]
 	lootGoal = null; // what a visible loot goal asks for, as Goal gives it (all 0: none), read every 300 frames
+	// What the loot goals of the original missions ask for, as Goal gives it, by goal number: their script
+	// modules (miss02 to miss10-windows-x86_64.dll) check fixed amounts and set no goal_type.
+	static GOALS = {
+		[2] = {[2] = [350, 0, 0, 0], [4] = [700, 0, 0, 0]},
+		[3] = {[5] = [500, 0, 0, 0], [6] = [1000, 0, 0, 0]},
+		[4] = {[1] = [1000, 0, 0, 0], [3] = [2000, 0, 0, 0]},
+		[5] = {[4] = [1000, 0, 0, 0], [5] = [1500, 0, 0, 0], [6] = [2000, 0, 0, 0]},
+		[6] = {[1] = [1200, 0, 0, 0], [2] = [1500, 0, 0, 0], [5] = [500, 0, 0, 0]},
+		[7] = {[3] = [750, 0, 0, 0], [4] = [1750, 0, 0, 0], [5] = [2000, 0, 0, 0]},
+		[9] = {[1] = [1500, 0, 0, 0], [2] = [2000, 0, 500, 0]},
+		[10] = {[2] = [1500, 0, 0, 0], [4] = [2400, 0, 0, 0]}
+	};
 	ghost = 0; // Ghost / Alert
 	ais = null; // the mission's hostile AIs, found every 600 frames
 	alertLevel = 0; // the highest awareness of the player a living hostile AI has now, 0 to 3
@@ -45,7 +57,7 @@ class MousefixHud extends IDarkOverlayHandler
 	hudItems = null; // TOverlay items of the scaled blocks: [handle, w, h] per block
 	custom = false; // a custom crosshair is on screen
 	stockHidden = false;
-	items = null; // the crosshair's TOverlay items, [handle, x, y, kind] (0 lines, 1 bar, 2 outline bar)
+	items = null; // the crosshair's TOverlay items, [handle, x, y, kind, w, h] (kind 0 lines, 1 bar, 2 outline bar)
 	itemsFor = "";
 	itemsAlpha = -1;
 	itemsColor = null; // the color last drawn into them
@@ -238,49 +250,51 @@ class MousefixHud extends IDarkOverlayHandler
 		return Property.Get(obj, "Loot", "Gold") + Property.Get(obj, "Loot", "Gems") + Property.Get(obj, "Loot", "Art");
 	}
 
-	// Loot the player carries, [all, gold, gems, goods]: picked-up loot stays an object in the inventory
-	// (Contains links from the player, and from a container the player carries, 3 deep), and the total_loot
-	// quest var is not kept up to date while playing (seen on File 1).
+	// Loot the player carries, [all, gold, gems, goods]: picked-up loot stays an object in the inventory (a
+	// Contains link from the player), and the game adds it to the total_loot quest var only at the
+	// mission's end. As there, loot on a body over the shoulder counts once it is taken off it, and a
+	// stack's StackCount does not matter: picking up more adds to the Loot of the one carried.
 	function Carried()
 	{
 		local got = [0, 0, 0, 0], player = Object.Named("Player");
-		if (player)
-			CarriedIn(player, got, 0);
-		return got;
-	}
-
-	function CarriedIn(obj, got, depth)
-	{
-		foreach (l in Link.GetAll("Contains", obj, 0)) {
+		if (!player)
+			return got;
+		foreach (l in Link.GetAll("Contains", player, 0)) {
 			local item = sLink(l).dest;
-			if (Property.Possessed(item, "Loot"))
-				foreach (i, f in ["Gold", "Gems", "Art"]) {
-					local v = Property.Get(item, "Loot", f);
-					got[0] += v;
-					got[i + 1] += v;
-				}
-			else if (depth < 3)
-				CarriedIn(item, got, depth + 1);
+			if (!Property.Possessed(item, "Loot"))
+				continue;
+			foreach (i, f in ["Gold", "Gems", "Art"]) {
+				local v = Property.Get(item, "Loot", f);
+				got[0] += v;
+				got[i + 1] += v;
+			}
 		}
+		return got;
 	}
 
 	// What a visible loot goal asks for, [all, gold, gems, goods], all 0 if none. Goals are quest vars
 	// goal_<field>_<n>, n 0 to 31; the game's VictoryCheck (convict script module) takes goal_type 3 as loot
 	// and checks goal_loot (all loot) and goal_gold, goal_gems, goal_goods each against what was found, so
-	// "all" is the larger of goal_loot and the three together, and the goal is met when each is. Goals for
-	// other difficulties are invisible. Of several, the biggest.
+	// "all" is the larger of goal_loot and the three together, and the goal is met when each is. Goals of the
+	// original missions are in GOALS (not in a fan mission, whose number may be the same). As the game has
+	// it, a goal counts when visible and for this difficulty: miss17 makes those of the others visible too.
+	// Of several, the biggest.
 	function Goal()
 	{
-		local goal = [0, 0, 0, 0];
+		local goal = [0, 0, 0, 0], fm = string(), mission = DarkGame.GetCurrentMission(), diff = Quest.Get("difficulty");
+		Version.GetCurrentFM(fm);
+		local fixed = "" + fm == "" && mission in GOALS ? GOALS[mission] : {};
 		for (local i = 0; i < 32; i++) {
-			local n = "_" + i;
-			if (!Quest.Exists("goal_type" + n) || Quest.Get("goal_type" + n) != 3)
+			local n = "_" + i, typed = Quest.Exists("goal_type" + n);
+			if (typed ? Quest.Get("goal_type" + n) != 3 : !(i in fixed))
 				continue;
-			if (Quest.Exists("goal_visible" + n) && !Quest.Get("goal_visible" + n))
+			if (!Quest.Get("goal_visible" + n)
+				|| (Quest.Exists("goal_min_diff" + n) && diff < Quest.Get("goal_min_diff" + n))
+				|| (Quest.Exists("goal_max_diff" + n) && diff > Quest.Get("goal_max_diff" + n)))
 				continue;
-			local need = [Quest.Exists("goal_loot" + n) ? Quest.Get("goal_loot" + n) : 0, 0, 0, 0], kinds = 0;
-			foreach (j, f in ["goal_gold", "goal_gems", "goal_goods"])
-				if (Quest.Exists(f + n)) {
+			local need = typed ? [Quest.Get("goal_loot" + n), 0, 0, 0] : fixed[i], kinds = 0;
+			if (typed)
+				foreach (j, f in ["goal_gold", "goal_gems", "goal_goods"]) {
 					need[j + 1] = Quest.Get(f + n);
 					kinds += need[j + 1];
 				}
@@ -607,12 +621,12 @@ class MousefixHud extends IDarkOverlayHandler
 	{
 		local i = DarkOverlay.CreateTOverlayItem(x, y, w, h, alpha, true);
 		if (i >= 0)
-			items.append([i, x, y, kind]);
+			items.append([i, x, y, kind, w, h]);
 	}
 
 	// Returns whether every item took it. Draws the crosshair into its items in color c: the lines item
-	// gets the outline's circles in black, then the lines and circles; a bar's item gets a whole solid
-	// bitmap of it, clipped, under a white text color in case that tints bitmaps. Contents stay, so this is
+	// gets the outline's circles in black, then the lines and circles; a bar's item gets whole
+	// solid bitmaps, clipped, under a white text color in case that tints bitmaps. Contents stay, so this is
 	// done again only for another color, over the same pixels: no clearing needed.
 	function Paint(c)
 	{
@@ -642,7 +656,9 @@ class MousefixHud extends IDarkOverlayHandler
 					Fail("bitmap", "intrface/mousefix_" + (it[3] == 2 ? "black" : "c" + c) + ".png not loaded");
 				else {
 					DarkOverlay.SetTextColor(255, 255, 255);
-					DarkOverlay.DrawBitmap(b, 0, 0);
+					for (local y = 0; y < it[5]; y += 32) // a long bar takes several
+						for (local x = 0; x < it[4]; x += 32)
+							DarkOverlay.DrawBitmap(b, x, y);
 				}
 			}
 			DarkOverlay.EndTOverlayUpdate();

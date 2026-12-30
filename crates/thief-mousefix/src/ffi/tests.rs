@@ -4,11 +4,13 @@
 
 use core::ptr;
 
+use mousefix_core::gameplay::Game;
 use mousefix_core::pe::{find_import, Image};
 use mousefix_core::sig::{self, Found, BOW_VTBL_KNOWN, FIRST_OPTION};
 use mousefix_core::signatures::SIGNATURES;
 
-use super::game::{MemImage, Var};
+use super::game::{Live, MemImage, Var};
+use super::hooks;
 use super::sys::{self, VirtualProtect, PAGE_READWRITE};
 
 #[link(name = "kernel32")]
@@ -25,6 +27,17 @@ fn reads_its_own_image() {
     let mut b = [0u8; 2];
     assert!(img.read(0, &mut b) && b == *b"MZ");
     assert!(!img.read(hdr.size_of_image - 1, &mut b)); // past the end
+}
+
+/// The game's jump handler, which the mod calls with the state taken, runs the climb grab check.
+#[test]
+fn no_grab_after_a_detach_with_the_state_taken() {
+    let _taken = crate::app::MOD.lock().unwrap();
+    assert_eq!(hooks::grab_blocked(1), 0);
+    Live.block_grab(1, i64::MAX);
+    assert_eq!((hooks::grab_blocked(1), hooks::grab_blocked(2), hooks::grab_blocked(0)), (1, 0, 0));
+    Live.block_grab(1, sys::now_ticks());
+    assert_eq!(hooks::grab_blocked(1), 0); // over
 }
 
 /// Applies the exe's base relocations, which a mapping that runs nothing leaves undone.

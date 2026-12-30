@@ -197,9 +197,8 @@ pub fn find_import(img: &(impl Image + ?Sized), hdr: &Headers, dll: &str, name: 
             if thunk == 0 {
                 break;
             }
-            let by_ordinal = thunk >> 63 != 0;
-            let hint = u32::try_from(thunk).ok()?;
-            if !by_ordinal && cstr_at(img, hint.checked_add(2)?, 512)? == name.as_bytes() {
+            let Ok(hint) = u32::try_from(thunk) else { continue }; // bit 63: imported by ordinal, no name
+            if cstr_at(img, hint.checked_add(2)?, 512)? == name.as_bytes() {
                 return first.checked_add(i.checked_mul(8)?);
             }
         }
@@ -216,7 +215,7 @@ pub struct FileImage {
 }
 
 /// The file itself, read as an image where RVAs are file offsets (true of the headers).
-struct RawFile<'a>(&'a [u8]);
+pub(crate) struct RawFile<'a>(pub(crate) &'a [u8]);
 
 impl Image for RawFile<'_> {
     fn base(&self) -> u64 {
@@ -269,5 +268,29 @@ impl Image for FileImage {
     fn code(&self, rva: u32, len: u32) -> Option<&[u8]> {
         let start = usize::try_from(rva).ok()?;
         self.mem.get(start..start.checked_add(usize::try_from(len).ok()?)?)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn an_import_by_ordinal_hides_no_name() {
+        let mut m = vec![0u8; 0x100];
+        let mut put = |at: usize, b: &[u8]| m.get_mut(at..at + b.len()).unwrap().copy_from_slice(b);
+        put(0x10, &0x40u32.to_le_bytes()); // names
+        put(0x1c, &0x80u32.to_le_bytes()); // DLL name
+        put(0x20, &0xc0u32.to_le_bytes()); // addresses
+        put(0x40, &(1u64 << 63 | 7).to_le_bytes());
+        put(0x48, &0x90u64.to_le_bytes());
+        put(0x80, b"USER32.dll");
+        put(0x92, b"GetRawInputBuffer");
+        let hdr = Headers {
+            image_base: 0, size_of_image: 0x100, size_of_headers: 0, time_stamp: 0, imports: (0x10, 40), relocs: (0, 0),
+            sections: Vec::new(),
+        };
+        assert_eq!(find_import(&RawFile(&m), &hdr, "user32.DLL", "GetRawInputBuffer"), Some(0xc8));
+        assert_eq!(find_import(&RawFile(&m), &hdr, "USER32.dll", "GetFocus"), None);
     }
 }

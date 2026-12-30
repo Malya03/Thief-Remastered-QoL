@@ -1,4 +1,4 @@
-# Thief Remastered QoL (thief_mousefix 4.0)
+# Thief Remastered QoL (thief_mousefix 4.0.1)
 
 Exact 1:1 mouse turning, an Overwatch-style Field of View and a set of quality-of-life options for
 **Thief: The Dark Project Remastered** (Steam, app 4200960). Built and tested on Linux with Proton.
@@ -78,10 +78,10 @@ This repository holds only the mod's own source code and assets. It contains no 
   - Toggle indicators: CREEP, LEAN L/R/F, BLOCK, BOW AIM.
   - Loot tracker: Found / Total, Found, or Remaining. With a loot goal it adds what is left to the
     goal, turns green once the goal is met and gold at all the loot. A goal of gold, gems or goods
-    counts as met only once each of them is found, as the game checks it. Loot inside a container
-    you carry counts as found. The total survives save and load. Loot that appears later in the
-    mission raises the total once you find more than it, or within about 5 seconds once you have
-    found all of it.
+    counts as met only once each of them is found, as the game checks it. Loot on a body you carry
+    counts once you take it off the body, as in the game's own sum. The total survives save and load.
+    Loot that appears later in the mission raises the total once you find more than it, or within
+    about 5 seconds once you have found all of it.
   - Ghost / Alert (off by default): GHOST while no guard got past low alert, ALERTED once one
     reached moderate, SPOTTED once one reached high, and the highest alert now. It counts only
     hostile AIs and only their alert about you: rats, neutral AIs and guards fighting each other
@@ -132,7 +132,7 @@ and horizontal turning match.
 3. If the folder already has a `dxgi.dll` from ReShade or Luma, rename it to `dxgi_reshade.dll`
    first. The mod then chains to it (see [dxgi chaining](#dxgi-chaining-thief_mousefixini)).
 4. Start the game. In **Extras > Mods**, tick **thief_mousefix**, then **Apply**.
-5. Check `thief_mousefix.log` in the game folder: it should say `thief_mousefix 4.0: active`.
+5. Check `thief_mousefix.log` in the game folder: it should say `thief_mousefix 4.0.1: active`.
 
 ### Linux (Proton)
 
@@ -275,15 +275,16 @@ cargo run --release --manifest-path <repo>/Cargo.toml -p mftest -- options_contr
 lua <repo>/test/page_keys.lua
 ```
 
-`page_keys.lua` checks the menu Lua: the key wrapper, the crosshair preview, and that the
-Crosshair page has its Bow Draw Indicator row and all headers fit on one line. It runs on Lua 5.1 to
-5.4 and LuaJIT.
+`page_keys.lua` checks the menu Lua: the key wrapper, the crosshair preview, typed numbers, and that
+the Crosshair page has its Bow Draw Indicator row and all headers fit on one line. It runs on Lua 5.1
+to 5.4 and LuaJIT.
 
-`test/hud_test.nut` checks the HUD script without the game: the loot count (loot made later, a goal by
-kind, a carried container), the ghost / alert filter (also AIs with nothing to read), that one failing
-readout leaves the others, and the layout (the speed readout clear of the bow bar, corners, HUD Scale).
-It needs the Squirrel 3 interpreter `sq`, on `PATH` or as `SQ=/path/to/sq`. Squirrel 3.2 built from
-its source works (`make` in its folder gives `bin/sq`). `sq` exits with 0 even when a script fails, so
+`test/hud_test.nut` checks the HUD script without the game: the loot count (loot made later, goals by
+kind, mission and difficulty, a carried body), long crosshair bars, the ghost / alert filter (also AIs
+with nothing to read), that one failing readout leaves the others, and the layout (the speed readout
+clear of the bow bar, corners, HUD Scale). It needs the Squirrel 3 interpreter `sq`, on `PATH` or as
+`SQ=/path/to/sq`. Squirrel 3.2 built from its source works (`make` in its folder gives `bin/sq`). `sq`
+exits with 0 even when a script fails, so
 `build.sh` reads the last line. From the repository root:
 
 ```bash
@@ -314,10 +315,11 @@ After a game update, update the addresses in the script's `SPEC` table and gener
   is selected, can overlap it.
 - The FOV is checked on 16:9 only. Other aspect ratios keep the 16:9 view's height.
 - Made for Steam build 27330325 (December 2026).
-- Built and tested on Linux with Proton only. **Untested on Windows 11** (and on Windows 10), and with
-  ReShade or Luma chained. This holds for the 4.0 Rust rewrite too: its Windows side was tested in Wine
-  and Proton, not on Windows. The mod should work there, but nobody has checked it yet; a
-  `thief_mousefix.log` from Windows is welcome (see [Reporting problems](#reporting-problems)).
+- Built and tested on Linux with Proton only. **Untested on Windows 11** (and on Windows 10), with a
+  real gamepad, and with ReShade or Luma chained. This holds for the 4.0 Rust rewrite too: its Windows
+  side was tested in Wine and Proton, not on Windows. The mod should work there, but nobody has
+  checked it yet; a `thief_mousefix.log` from Windows is welcome (see [Reporting
+  problems](#reporting-problems)).
 
 ## Reporting problems
 

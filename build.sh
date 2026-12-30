@@ -22,6 +22,7 @@ tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
 target=x86_64-pc-windows-gnu
 release=target/$target/release
+export CARGO_TARGET_DIR="$repo/target" # what is copied and run below is what this build made
 
 # One version everywhere.
 version=$(sed -n 's/^pub const VERSION: &str = "\(.*\)";$/\1/p' crates/mousefix-core/src/lib.rs)
@@ -37,7 +38,10 @@ skip() {
     if [ "${SKIP_TESTS:-0}" = 1 ]; then echo "skipped (SKIP_TESTS=1): $1"; else missing="$missing
   $1"; fi
 }
-if [ -n "${GAME_EXE:-}" ] && [ ! -f "$GAME_EXE" ]; then echo "GAME_EXE is not a file: $GAME_EXE" >&2; exit 1; fi
+if [ -n "${GAME_EXE:-}" ]; then
+    [ -f "$GAME_EXE" ] || { echo "GAME_EXE is not a file: $GAME_EXE" >&2; exit 1; }
+    GAME_EXE=$(realpath "$GAME_EXE") # mftest runs in another folder
+fi
 [ -n "${GAME_EXE:-}" ] || skip "the signature checks against the game: set GAME_EXE=/path/to/Thief1Remastered.exe"
 
 # Lints and tests: the safe core and mftest on the host, everything for the Windows target.
@@ -51,7 +55,9 @@ else
     skip "the Windows-target tests: need wine"
 fi
 
-cargo build --locked --release --target $target -p thief-mousefix -p dxgi
+# The home folder's path (rustup's library sources, in panic messages) stays out of the DLLs.
+cargo build --locked --release --target $target -p thief-mousefix -p dxgi \
+    --config "target.$target.rustflags = ['--remap-path-prefix=$HOME=~']"
 cp "$release/thief_mousefix.dll" thief_mousefix-windows-x86_64.dll
 cp "$release/dxgi.dll" dxgi.dll
 

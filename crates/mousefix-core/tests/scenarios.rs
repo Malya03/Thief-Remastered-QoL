@@ -393,6 +393,35 @@ fn toggles_tiers_and_loads() {
     click(&mut st, &mut g, Cmd::Creep);
     expect(&mut g, "use:0 jump:0 creep:1.0 "); // and the next creep press creeps
     assert!(g.log.iter().any(|l| l == "player mode made anew at the old address: held keys and toggles let go"));
+
+    // Loaded with a toggled block or draw on, the weapon out before and after: the next press is a press.
+    set(&mut st, S::BlockToggle, 1.0);
+    set(&mut st, S::BowAimToggle, 1.0);
+    g.sword_out = true;
+    click(&mut st, &mut g, Cmd::Block);
+    assert!(st.latched().block);
+    st.hook_make_mode(&mut g);
+    st.options_frame(&mut g);
+    g.take();
+    assert!(!st.latched().block);
+    click(&mut st, &mut g, Cmd::Block);
+    expect(&mut g, "block:1.0 ");
+    g.sword_out = false;
+    st.options_frame(&mut g);
+    g.take();
+    click(&mut st, &mut g, Cmd::Use);
+    g.bow_attack = true;
+    assert!(st.latched().aim);
+    st.hook_make_mode(&mut g);
+    st.options_frame(&mut g);
+    g.take();
+    assert!(!st.latched().aim);
+    click(&mut st, &mut g, Cmd::Use);
+    expect(&mut g, "use:1.0 ");
+    g.cam = Some(3.0); // saved zoomed in
+    st.hook_make_mode(&mut g);
+    st.options_frame(&mut g);
+    assert_eq!(g.cam, Some(1.0));
 }
 
 /// The Keyboard Bindings page as the mod serves it, enough of it for the rows' labels.
@@ -489,7 +518,7 @@ fn detach_bow_block_lean_creep_hop() {
     // by the player for a while; a release, input off (mode 7) or no climb does nothing.
     st.detach_command(&mut g, "1.0");
     expect(&mut g, "state:- ");
-    assert!(!st.grab_blocked(g.ticks, 5));
+    assert_eq!(g.no_grab, (0, 0));
     g.climbing = true;
     st.detach_command(&mut g, "0");
     g.set_mode_number(7);
@@ -502,10 +531,7 @@ fn detach_bow_block_lean_creep_hop() {
     g.input_lock = false;
     st.detach_command(&mut g, "1.0");
     expect(&mut g, "state:- break:5,0,0 ");
-    assert!(st.grab_blocked(g.ticks, 5) && !st.grab_blocked(g.ticks, 6) && !st.grab_blocked(g.ticks, 0));
-    assert!(st.grab_blocked(g.ticks + 399, 5) && !st.grab_blocked(g.ticks + 400, 5));
-    st.end_regrab(g.ticks);
-    assert!(!st.grab_blocked(g.ticks, 5));
+    assert_eq!(g.no_grab, (5, g.ticks + 400));
     g.climbing = false;
 
     // Block Cancels Bow: no block reaches the game, the arrow is aborted, nothing stays latched.
@@ -631,13 +657,14 @@ fn detach_bow_block_lean_creep_hop() {
     st.options_frame(&mut g);
     st.options_frame(&mut g);
     expect(&mut g, "jump:1.0 jump:1.0 ");
+    assert!(g.hop_mantles);
     g.set_byte(ModeField::Jump, 1);
     set(&mut st, S::BhopMantle, 0.0);
     g.ground = false;
     st.options_frame(&mut g);
     g.ground = true;
     st.options_frame(&mut g);
-    assert_eq!(g.byte(ModeField::Jump), 0);
+    assert!(!g.hop_mantles && g.byte(ModeField::Jump) == 0);
     press(&mut st, &mut g, Cmd::Jump, false);
     g.ground = false;
     st.options_frame(&mut g);

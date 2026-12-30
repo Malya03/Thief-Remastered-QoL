@@ -13,6 +13,7 @@ release/
 *.cfg
 *.ini
 *.rml
+!crates/mousefix-core/src/menu_head.rml
 test/out*
 
 # Old releases and local backups

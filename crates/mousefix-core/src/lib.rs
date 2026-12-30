@@ -19,4 +19,4 @@ pub mod signatures;
 pub mod turn;
 
 /// The mod's version, as the log, README.md and mod/modinfo.json have it (build.sh checks).
-pub const VERSION: &str = "4.0";
+pub const VERSION: &str = "4.0.1";
